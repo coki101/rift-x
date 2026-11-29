@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {randomBytes,randomUUID,timingSafeEqual,verify,createHash} from 'node:crypto';
 import {address,walletKey} from '../RIFT-X-callout-verifier/src/core.mjs';
-import {quoteUnits,displayUnits,split,settleTime,maximumReward,assertMinimum,requestChange} from './math.mjs';
+import {quoteUnits,displayUnits,solFeeLamports,settleTime,maximumReward,assertMinimum,requestChange} from './math.mjs';
 import {resolveWallets} from './wallet-config.mjs';
 // Select the off-chain engine when wallet addresses are configured, unless explicitly disabled.
 // This never enables real transfers: RIFT_REAL_FUNDS and the persistent operator pause remain independent.
@@ -32,6 +32,7 @@ async function reconcile(db){
  for(const row of list){const p=settleTime(account(row),t,end);principal+=p.principal;rewards+=p.claim+maximumReward(p.principal,end-p.last)+(p.principal>0n||p.remainder>0n?1n:0n);}
  const pending=(await db.query("SELECT kind,gross,net,details,status FROM "+orders+" WHERE status IN ('QUOTED','REQUESTED','PREPARED','REVIEW')")).rows;
  for(const o of pending){
+ if(o.kind!=='stake'&&o.status==='QUOTED')continue;
  if(o.kind==='stake'){if(o.status==='QUOTED'&&o.details.expires<t)continue;rewards+=maximumReward(BigInt(o.net),end-Math.min(t,end))+1n;}
  else if(o.kind==='unstake')principal+=BigInt(o.gross);
  else{rewards+=BigInt(o.gross);if(o.kind==='compound')rewards+=maximumReward(BigInt(o.net),end-Math.min(t,end))+1n;}
@@ -41,32 +42,34 @@ async function reconcile(db){
  await db.query('UPDATE '+ctl+' SET last_reconciled=now(),reconciliation=$1 WHERE id=1',[JSON.stringify(report)]);if(!ok)await pause(db,'Insufficient backing');
  return report;
 }
-async function state(wallet){const row=(await pool.query('SELECT * FROM '+pos+' WHERE wallet=$1',[wallet])).rows[0];const c=(await pool.query('SELECT paused,reason FROM '+ctl+' WHERE id=1')).rows[0];const p=settleTime(account(row),now(),end);const total=(await pool.query('SELECT COALESCE(SUM(principal),0) AS total FROM '+pos)).rows[0].total;const history=(await pool.query("SELECT id,kind,status,gross,fee,net,signature,details->>'submittedSignature' AS submitted_signature FROM "+orders+' WHERE wallet=$1 ORDER BY created_at DESC LIMIT 20',[wallet])).rows;return {mode:'CUSTODY',total:displayUnits(total,chain.decimals),staked:displayUnits(p.principal,chain.decimals),claim:displayUnits(p.claim,chain.decimals),apr:30,multiplier:1,paused:c.paused||process.env.RIFT_REAL_FUNDS!=='yes',reason:c.reason,unlockAt:new Date(end).toISOString(),decimals:chain.decimals,orders:history.map(o=>({...o,gross:displayUnits(o.gross,chain.decimals),fee:displayUnits(o.fee,chain.decimals),net:displayUnits(o.net,chain.decimals)}))};}
+async function state(wallet){const row=(await pool.query('SELECT * FROM '+pos+' WHERE wallet=$1',[wallet])).rows[0];const c=(await pool.query('SELECT paused,reason FROM '+ctl+' WHERE id=1')).rows[0];const p=settleTime(account(row),now(),end);const total=(await pool.query('SELECT COALESCE(SUM(principal),0) AS total FROM '+pos)).rows[0].total;const history=(await pool.query("SELECT id,kind,status,gross,fee,net,signature,details->>'submittedSignature' AS submitted_signature,details->'solFee'->>'lamports' AS fee_lamports FROM "+orders+' WHERE wallet=$1 ORDER BY created_at DESC LIMIT 20',[wallet])).rows;return {mode:'CUSTODY',total:displayUnits(total,chain.decimals),staked:displayUnits(p.principal,chain.decimals),claim:displayUnits(p.claim,chain.decimals),apr:30,multiplier:1,paused:c.paused||process.env.RIFT_REAL_FUNDS!=='yes',reason:c.reason,unlockAt:new Date(end).toISOString(),decimals:chain.decimals,orders:history.map(o=>({...o,gross:displayUnits(o.gross,chain.decimals),feeCurrency:'SOL',feeSOL:o.fee_lamports?displayUnits(o.fee_lamports,9):null,net:displayUnits(o.net,chain.decimals)}))};}
 async function newOrder(wallet,d){
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d.id||''))throw Error('Request ID required');
- const n=quoteUnits(d.amount,chain.decimals),s=split(n),kind=d.kind;if(!['stake','claim','unstake','compound'].includes(kind))throw Error('Unknown action');
- const price=kind==='stake'?await chain.priceMicro():null;
+ const n=quoteUnits(d.amount,chain.decimals),s={gross:n,fee:0n,net:n},kind=d.kind;if(!['stake','claim','unstake','compound'].includes(kind))throw Error('Unknown action');
+ const [price,solPrice]=await Promise.all([chain.priceMicro(),chain.priceMicro('So11111111111111111111111111111111111111112')]);
+ const feeLamports=solFeeLamports(n,price,solPrice,chain.decimals);
  return transaction(async(db,c)=>{
- const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:kind==='stake'&&existing.status==='QUOTED'?existing.details.wire:undefined,gross:displayUnits(existing.gross,chain.decimals),fee:displayUnits(existing.fee,chain.decimals),net:displayUnits(existing.net,chain.decimals)};}
+ const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:existing.status==='QUOTED'?existing.details.wire:undefined,expires:existing.details.expires,feeCurrency:'SOL',feeLamports:existing.details.solFee?.lamports,networkFeeLamports:existing.details.networkFeeLamports,gross:displayUnits(existing.gross,chain.decimals),net:displayUnits(existing.net,chain.decimals)};}
  requireOpen(c);
  const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
- const plan=chain.plan(kind,wallet,s.gross,s.fee,s.net,d.id);
- let detail={...plan,created:t,expires:t+120000},status='REQUESTED';
+ const plan=chain.plan(kind,wallet,n,feeLamports,d.id);
+ let detail={...plan,created:t,expires:t+120000,priceMicro:String(price),solPriceMicro:String(solPrice),feeCurrency:'SOL'},status='QUOTED';
+ const active=await db.query("SELECT 1 FROM "+orders+" WHERE wallet=$1 AND ((status='QUOTED' AND (details->>'expires')::bigint>$2) OR (kind<>'stake' AND status IN ('REQUESTED','PREPARED','REVIEW')))",[wallet,t]);if(active.rowCount)throw Error('Existing active order');
  if(kind==='stake'){
  if(t>=end-120000)throw Error('Staking period closed');
  assertMinimum(n,price,chain.decimals);
- const active=await db.query("SELECT 1 FROM "+orders+" WHERE wallet=$1 AND kind='stake' AND status='QUOTED' AND (details->>'expires')::bigint>$2",[wallet,t]);if(active.rowCount)throw Error('Existing active deposit quote');
+
  if(BigInt(report.rewardsAvailable)-BigInt(report.rewardsRequired)<maximumReward(s.net,end-t)+1n)throw Error('Rewards reserve unavailable');
- detail={...detail,...await chain.build(plan),priceMicro:String(price)};status='QUOTED';
+
  }else{
- const p=requestChange(account(row),kind,n,t,end);
+ requestChange(account(row),kind,n,t,end);
  if(kind==='compound'&&BigInt(report.rewardsAvailable)-BigInt(report.rewardsRequired)<maximumReward(s.net,end-t)+1n)throw Error('Compound reserve unavailable');
- await save(db,wallet,p);
  }
+ detail={...detail,...await chain.build(plan)};
  await db.query('INSERT INTO '+orders+'(id,wallet,kind,gross,fee,net,status,details) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[d.id,wallet,kind,String(n),String(s.fee),String(s.net),status,JSON.stringify(detail)]);
  await event(db,'ORDER_CREATED',d.id,{kind,status});
- return {id:d.id,status,wire:status==='QUOTED'?detail.wire:undefined,expires:status==='QUOTED'?detail.expires:undefined,gross:displayUnits(n,chain.decimals),fee:displayUnits(s.fee,chain.decimals),net:displayUnits(s.net,chain.decimals)};
+ return {id:d.id,status,wire:status==='QUOTED'?detail.wire:undefined,expires:status==='QUOTED'?detail.expires:undefined,gross:displayUnits(n,chain.decimals),feeCurrency:'SOL',feeLamports:String(feeLamports),networkFeeLamports:detail.networkFeeLamports,net:displayUnits(s.net,chain.decimals)};
  });
 }
 async function finalize(id,signature,wallet){
@@ -86,15 +89,34 @@ async function finalize(id,signature,wallet){
  return {status:'FINALIZED'};
  });
 }
+async function submitPayout(wallet,d){
+ return transaction(async(db,c)=>{
+  requireOpen(c);
+  const o=(await db.query('SELECT * FROM '+orders+' WHERE id=$1 FOR UPDATE',[d.id])).rows[0];
+  if(!o||o.wallet!==wallet||o.kind==='stake')throw Error('Payout unavailable');
+  if(['REQUESTED','PREPARED','FINALIZED'].includes(o.status))return {id:o.id,status:o.status};
+  if(o.status!=='QUOTED'||now()>o.details.expires)throw Error('Quote expired');
+  const wire=await chain.acceptUserSignature(d.wire,o.details);
+  const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
+  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
+  const p=requestChange(account(row),o.kind,BigInt(o.gross),t,end);
+  if(o.kind==='compound'&&BigInt(report.rewardsAvailable)-BigInt(report.rewardsRequired)<maximumReward(BigInt(o.net),end-t)+1n)throw Error('Compound reserve unavailable');
+  await save(db,wallet,p);
+  await db.query("UPDATE "+orders+" SET status='REQUESTED',details=$2 WHERE id=$1",[o.id,JSON.stringify({...o.details,wire})]);
+  await event(db,'USER_SOL_FEE_AUTHORIZED',o.id);
+  return {id:o.id,status:'REQUESTED',expires:o.details.expires};
+ });
+}
 async function prepare(id){return transaction(async(db,c)=>{
  requireOpen(c);const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
  const o=(await db.query('SELECT * FROM '+orders+' WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!o||o.kind==='stake')throw Error('Not a payout order');
- if(o.status==='PREPARED')return {id,authority:o.details.authority,wire:o.details.wire,expires:o.details.expires};
- if(o.status!=='REQUESTED')throw Error('Not pending');
- const detail={...o.details,created:now(),expires:now()+120000,...await chain.build(o.details)};
+ if(!['REQUESTED','PREPARED'].includes(o.status))throw Error('Not pending');
+ if(now()>o.details.expires)throw Error('Payout quote expired; manual reconciliation required');
+ const detail=o.details;
+ if(o.status==='PREPARED')return {id,authority:detail.authority,feePayer:detail.feePayer,solFee:detail.solFee,wire:detail.wire,expires:detail.expires};
  await db.query("UPDATE "+orders+" SET status='PREPARED',details=$2 WHERE id=$1",[id,JSON.stringify(detail)]);await event(db,'PAYOUT_PREPARED',id);
- return {id,authority:detail.authority,wire:detail.wire,expires:detail.expires};
+ return {id,authority:detail.authority,feePayer:detail.feePayer,solFee:detail.solFee,wire:detail.wire,expires:detail.expires};
  });}
 async function cycle(){if(busy||!ready)return;busy=true;try{
  const receipts=await chain.recent();const pending=(await pool.query("SELECT id,details->>'submittedSignature' AS submitted_signature FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
@@ -120,7 +142,7 @@ export async function initializeCustody(mint){
   const {connectCustody}=await import('./solana.mjs');chain=await connectCustody(mint);
   startupCode='DB_SCHEMA_FAILED';
   await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
-  const fingerprint=createHash('sha256').update(JSON.stringify({mint,owners:chain.owners,decimals:chain.decimals,tokenProgram:chain.tokenProgram,end})).digest('hex');
+  const fingerprint=createHash('sha256').update(JSON.stringify({mint,owners:chain.owners,decimals:chain.decimals,tokenProgram:chain.tokenProgram,end,feeCurrency:'SOL_V1'})).digest('hex');
   await pool.query('INSERT INTO '+ctl+'(id,fingerprint) VALUES(1,$1) ON CONFLICT DO NOTHING',[fingerprint]);
   const c=(await pool.query('SELECT fingerprint FROM '+ctl+' WHERE id=1')).rows[0];
   if(c.fingerprint!==fingerprint){startupCode='DB_WALLET_MISMATCH';throw Error(startupCode);}
@@ -144,7 +166,7 @@ export async function handleCustody(req,res){
  if(req.method==='GET'&&route==='health'){const c=(await pool.query('SELECT paused,reason,last_reconciled FROM '+ctl+' WHERE id=1')).rows[0];return send(res,200,{ok:true,paused:c.paused||process.env.RIFT_REAL_FUNDS!=='yes',reason:c.reason,lastReconciled:c.last_reconciled});}
  if(route.startsWith('admin/')){
  if(!admin(req))return send(res,401,{error:'Operator authentication required'});
- if(req.method==='GET'&&route==='admin/orders'){const list=(await pool.query("SELECT id,wallet,kind,gross,fee,net,status,signature,created_at FROM "+orders+" WHERE status IN ('REQUESTED','PREPARED','REVIEW') ORDER BY created_at LIMIT 100")).rows;return send(res,200,{decimals:chain.decimals,orders:list});}
+ if(req.method==='GET'&&route==='admin/orders'){const list=(await pool.query("SELECT id,wallet,kind,gross,net,details->'solFee'->>'lamports' AS fee_lamports,status,signature,created_at FROM "+orders+" WHERE status IN ('REQUESTED','PREPARED','REVIEW') ORDER BY created_at LIMIT 100")).rows;return send(res,200,{decimals:chain.decimals,orders:list});}
  if(req.method!=='POST')return send(res,405,{error:'Method not allowed'});
  const d=await body(req);
  if(route==='admin/pause')return send(res,200,await transaction(async db=>{await pause(db,'Operator emergency pause');await event(db,'PAUSE',null);return {paused:true};}));
@@ -166,6 +188,7 @@ export async function handleCustody(req,res){
  const wallet=session.wallet;
  if(req.method==='GET'&&route==='position')return send(res,200,await state(wallet));
  if(req.method==='POST'&&route==='order'){const r=await newOrder(wallet,await body(req));return send(res,r.error?409:200,r);}
+ if(req.method==='POST'&&route==='payout-signature'){const r=await submitPayout(wallet,await body(req));return send(res,r.error?409:200,r);}
  if(req.method==='POST'&&route==='receipt'){const d=await body(req);return send(res,200,await finalize(d.id,d.signature,wallet));}
  return send(res,404,{error:'Unknown endpoint'});
  }catch(e){console.warn('Custody request rejected:',e.code||e.name);return send(res,400,{error:'Request rejected. Check vault status, token account, amount, reserve and timing.'});}
