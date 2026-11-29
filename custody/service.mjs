@@ -13,7 +13,7 @@ function custodyMode(env=process.env){
 export const custodyEnabled=custodyMode();
 const end=Date.parse('2026-12-05T19:00:00Z');
 const origin=process.env.WEB_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:3000';
-let pool,chain,ready=false,busy=false;
+let pool,chain,ready=false,busy=false,initializing=null,retryTimer=null,retryAttempt=0;
 const challenges=new Map(),sessions=new Map();
 const ctl='rift_custody.control',pos='rift_custody.positions',orders='rift_custody.orders',audit='rift_custody.audit';
 const now=()=>Date.now();
@@ -166,8 +166,11 @@ async function cycle(){if(busy||!ready)return;busy=true;try{
 export function custodyReady(){return custodyEnabled&&ready;}
 let startupCode='NOT_INITIALIZED';
 const safeStartupCodes=new Set(['WALLET_CONFIG_INVALID','RPC_CONFIG_INVALID','RPC_UNAVAILABLE','RPC_WRONG_NETWORK','MINT_INVALID','RPC_MINT_LOOKUP_FAILED','MINT_NOT_FOUND','MINT_PROGRAM_UNSUPPORTED','MINT_READ_FAILED','MINT_EXTENSIONS_UNSUPPORTED','WALLET_OWNER_INVALID','PRINCIPAL_ATA_MISSING','REWARDS_ATA_MISSING','TREASURY_ATA_MISSING','PRINCIPAL_ATA_CHECK_FAILED','REWARDS_ATA_CHECK_FAILED','TREASURY_ATA_CHECK_FAILED','DB_REQUIRED','DB_CONNECTION_FAILED','DB_SCHEMA_FAILED','DB_WALLET_MISMATCH','MODE_CONFLICT','SOLANA_INIT_FAILED']);
-export function custodyDiagnostic(){return {code:!custodyEnabled?'DISABLED':ready?'READY':startupCode};}
-export async function initializeCustody(mint){
+export function custodyDiagnostic(){return {code:!custodyEnabled?'DISABLED':ready?'READY':startupCode,retryScheduled:!!retryTimer};}
+const transientStartup=new Set(['RPC_UNAVAILABLE','RPC_MINT_LOOKUP_FAILED','MINT_READ_FAILED','PRINCIPAL_ATA_CHECK_FAILED','REWARDS_ATA_CHECK_FAILED','DB_CONNECTION_FAILED']);
+function scheduleRecovery(mint){if(retryTimer||ready||!transientStartup.has(startupCode))return;const delay=Math.min(300000,30000*2**Math.min(retryAttempt++,4));retryTimer=setTimeout(()=>{retryTimer=null;void initializeCustody(mint).catch(()=>{});},delay);retryTimer.unref();}
+export function initializeCustody(mint){if(!custodyEnabled||ready)return Promise.resolve();if(initializing)return initializing;if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}initializing=initializeOnce(mint).catch(e=>{scheduleRecovery(mint);throw e;}).finally(()=>{initializing=null;});return initializing;}
+async function initializeOnce(mint){
  if(!custodyEnabled)return;
  try{
   if(process.env.RIFT_OFFCHAIN_TEST==='yes'&&process.env.RIFT_MONITOR_ONLY!=='yes'){startupCode='MODE_CONFLICT';throw Error(startupCode);}
@@ -186,7 +189,7 @@ export async function initializeCustody(mint){
   await pool.query('INSERT INTO '+ctl+'(id,fingerprint) VALUES(1,$1) ON CONFLICT DO NOTHING',[fingerprint]);
   const c=(await pool.query('SELECT fingerprint FROM '+ctl+' WHERE id=1')).rows[0];
   if(c.fingerprint!==fingerprint){startupCode='DB_WALLET_MISMATCH';throw Error(startupCode);}
-  ready=true;startupCode='READY';void cycle();setInterval(cycle,30000).unref();
+  ready=true;startupCode='READY';retryAttempt=0;console.log('[RIFT CUSTODY] READY');void cycle();setInterval(cycle,30000).unref();
  }catch(e){
   if(safeStartupCodes.has(e?.code))startupCode=e.code;
   ready=false;
@@ -198,7 +201,7 @@ export async function initializeCustody(mint){
 function issue(wallet){if(!address(wallet))throw Error('Invalid wallet');for(const [k,v] of challenges)if(v.expires<now())challenges.delete(k);if(challenges.size>=1000)throw Error('Challenge limit');const nonce=randomBytes(24).toString('hex'),expires=now()+120000;const message=['RIFT X | Custody account login','Origin: '+origin,'Wallet: '+wallet,'Nonce: '+nonce,'Expires: '+new Date(expires).toISOString(),'Centralized custody. This message opens a session only and authorizes no token transfer.'].join('\n');challenges.set(nonce,{wallet,expires,message});return {nonce,message};}
 let count=0,windowStart=0;
 export async function handleCustody(req,res){
- if(!custodyReady())return send(res,503,{error:'Custody not configured'});
+ if(!custodyReady())return send(res,503,{error:'Vault temporarily unavailable',...custodyDiagnostic()});
  if(req.headers.origin&&req.headers.origin!==origin)return send(res,403,{error:'Origin not allowed'});
  if(now()-windowStart>60000){windowStart=now();count=0;}if(++count>300)return send(res,429,{error:'Rate limit'});
  try{
