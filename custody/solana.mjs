@@ -1,11 +1,13 @@
 import {createRequire} from 'node:module';
 import {checkTransferReceipt} from './math.mjs';
+import {resolveWallets} from './wallet-config.mjs';
 const require=createRequire(import.meta.url);
 const {Connection,PublicKey,Transaction,TransactionInstruction}=require('@solana/web3.js');
 const {getMint,getAccount,getAssociatedTokenAddressSync,createTransferCheckedInstruction,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,getExtensionTypes,ExtensionType}=require('@solana/spl-token');
 const MEMO='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const key=s=>new PublicKey(s);
 export async function connectCustody(mint,env=process.env){
+ const owners=resolveWallets(env);
  const connection=new Connection(env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized');
  if(await connection.getGenesisHash()!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')throw Error('Incorrect Solana network');
  const m=key(mint),mintAccount=await connection.getAccountInfo(m,'finalized');
@@ -13,8 +15,6 @@ export async function connectCustody(mint,env=process.env){
  const info=await getMint(connection,m,'finalized',program);
  function validateMint(i){if(i.freezeAuthority||i.decimals>9||i.decimals!==info.decimals||getExtensionTypes(i.tlvData).some(x=>![ExtensionType.MetadataPointer,ExtensionType.TokenMetadata].includes(x)))throw Error('Unsupported mint configuration or extension');}
  validateMint(info);
- const owners={principal:env.RIFT_PRINCIPAL_WALLET,rewards:env.RIFT_REWARDS_WALLET,treasury:env.RIFT_TREASURY_WALLET};
- if(Object.values(owners).some(x=>!x)||new Set(Object.values(owners)).size!==3)throw Error('Three separate custody wallets required');
  const ata=owner=>getAssociatedTokenAddressSync(m,key(owner),false,program).toBase58();
  const accounts=Object.fromEntries(Object.entries(owners).map(([k,v])=>[k,ata(v)]));
  async function account(owner){const a=await getAccount(connection,key(ata(owner)),'finalized',program);if(!a.owner.equals(key(owner))||!a.mint.equals(m)||a.isFrozen||a.delegate||a.closeAuthority||getExtensionTypes(a.tlvData).some(x=>x!==ExtensionType.ImmutableOwner))throw Error('Unexpected token account state or extension');return a.amount;}
