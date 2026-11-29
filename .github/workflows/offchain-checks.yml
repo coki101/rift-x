@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/offchain-vault]
+    branches: [feature/offchain-vault, feature/custody-engine]
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,11 @@ jobs:
           node --check engines/tracker.mjs
           node --check public/app.js
           node --check public/offchain-client.js
+          node --check public/custody-client.js
+          node --check custody/math.mjs
+          node --check custody/service.mjs
+          node --check custody/solana.mjs
+          node --check custody/operator.mjs
       - run: npm test
       - name: Install runtime dependencies
         run: npm install --ignore-scripts
