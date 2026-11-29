@@ -10,7 +10,7 @@ const key=s=>new PublicKey(s);
 async function checkStage(code,fn){try{return await fn();}catch(cause){throw Object.assign(Error(code,{cause}),{code});}}
 export async function connectCustody(mint,env=process.env){
  const owners=await checkStage('WALLET_CONFIG_INVALID',()=>resolveWallets(env));
- const connection=await checkStage('RPC_CONFIG_INVALID',()=>new Connection(env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized'));
+ const connection=await checkStage('RPC_CONFIG_INVALID',()=>new Connection(env.SOLANA_RPC_URL||'https://api.mainnet.solana.com',{commitment:'finalized',disableRetryOnRateLimit:true,fetch:async(url,options)=>{const response=await fetch(url,{...options,signal:AbortSignal.timeout(12000)});if(!response.ok){console.warn('[RIFT RPC] HTTP '+response.status);throw Error('RPC HTTP '+response.status);}return response;}}));
  const genesis=await checkStage('RPC_UNAVAILABLE',()=>connection.getGenesisHash());
  if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Object.assign(Error('Incorrect Solana network'),{code:'RPC_WRONG_NETWORK'});
  const m=await checkStage('MINT_INVALID',()=>key(mint)),mintAccount=await checkStage('RPC_MINT_LOOKUP_FAILED',()=>connection.getAccountInfo(m,'finalized'));
