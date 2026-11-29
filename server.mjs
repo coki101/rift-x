@@ -1,4 +1,5 @@
 import {CONFIG,stakingConfigured} from './runtime-config.mjs';
+import {handleVaultSetup} from './custody/setup-api.mjs';
 import {handleVerifier} from './RIFT-X-callout-verifier/src/server.mjs';
 import http from 'node:http';
 import {custodyEnabled,custodyReady,custodyDiagnostic,initializeCustody,handleCustody} from './custody/service.mjs';
@@ -20,6 +21,7 @@ if(tokenConfigured&&offchainEnabled){try{await initializeOffchain(CONFIG.mint);}
 if(tokenConfigured&&custodyEnabled){try{await initializeCustody(CONFIG.mint);}catch(e){console.error('Custody not ready:',e.code||e.name);}}
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');
+ if(req.url?.startsWith('/api/vault-setup/'))return handleVaultSetup(req,res);
  if(!tokenConfigured&&/^\/api\/(custody|offchain|callouts)(\/|$)/.test(req.url||''))return json(res,503,{error:'Awaiting official token launch',code:'PRE_LAUNCH'});
  if(req.url?.startsWith('/api/custody/'))return handleCustody(req,res);
  if(req.url?.startsWith('/api/offchain/'))return handleOffchain(req,res);
@@ -30,6 +32,10 @@ const server=http.createServer(async(req,res)=>{
  if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed'});
  try{
  const u=new URL(req.url,'http://localhost');
+ if(u.pathname==='/admin-vault'||u.pathname==='/admin-vault/'){
+   const html=await readFile(new URL('./public/admin-vault/index.html',import.meta.url));
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});return res.end(req.method==='HEAD'?undefined:html);
+ }
  if(u.pathname==='/config.js'){
    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
    return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),custodyDiagnostic:tokenConfigured?custodyDiagnostic():{code:'PRE_LAUNCH'},tokenConfigured,offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady()})+');');
