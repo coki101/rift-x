@@ -20,7 +20,8 @@ $$('[data-file]').forEach(b=>b.onclick=()=>{const f=files[+b.dataset.file];modal
 function updateCountdown(){const t=countdown(C.unlockAt);$$('[data-countdown]').forEach(el=>{const values=[t.days,t.hours,t.minutes,t.seconds];if(!el.children.length)el.innerHTML=['DAYS','HOURS','MINUTES','SECONDS'].map(l=>`<div><b>00</b><small>${l}</small></div>`).join('');[...el.querySelectorAll('b')].forEach((b,i)=>b.textContent=String(values[i]).padStart(2,'0'));});$('[data-count-title]').textContent=t.ended?'THE NEW REALITY':'REALITY RESET INCOMING';$('#unstake').textContent=t.ended?'UNSTAKE':'🔒 UNSTAKE';$('#unstake').setAttribute('aria-disabled',String(!t.ended));}
 updateCountdown();setInterval(updateCountdown,1000);
 const showStat=(k,v)=>$$(`[data-stat="${k}"]`).forEach(el=>el.textContent=v);
-const practiceMode=()=>!C.offchainTest&&!C.stakingConfigured&&!state.preview;
+const offchainActive=()=>C.offchainTest||C.offchainMonitor;
+const practiceMode=()=>new URLSearchParams(location.search).get('practice')==='1'&&!offchainActive()&&!C.stakingConfigured&&!state.preview;
 const practiceKey=()=>'rift-practice-v1:'+C.mint+':'+(state.wallet||'guest');
 function practiceAccount(){
   const now=Math.min(Date.now(),Date.parse(C.unlockAt));
@@ -55,14 +56,14 @@ function practiceTrade(kind){
   modal(kind.toUpperCase()+' REVIEW',box);
 }
 function render(){const practice=practiceAccount(),local=practiceMode();const p=state.preview?sample.price:C.offchainTest?0.025:(state.price||(local?sample.price:null)),b=state.preview?sample.balance:C.offchainTest?(state.position?Number(state.position.balance):null):(local?practice.balance:state.balance),e=state.preview?sample.earnings:(state.earnings??state.position?.publishedEarnings??null),m=state.preview?multiplier(e,C.boostStepUSD,C.maxMultiplier):(local?multiplier(practice.volume):state.position?.multiplier??1),apr=m*C.baseAPR;
-showStat('price',p!==null?(C.offchainTest&&!state.preview?'TEST $':'$')+fmt(p,10):'—');showStat('balance',b!==null?fmt(b)+' $RIFTX':'—');showStat('earnings',e!==null?'$'+fmt(e):'—');showStat('multiplier','x'+m);showStat('apr',apr+'%');for(const k of ['total','staked','claim'])showStat(k,state.preview?fmt(sample[k])+' $RIFTX':local?fmt(k==='total'?practice.staked:practice[k],8)+' $RIFTX':state.position?.[k]!=null?state.position[k]+' $RIFTX':'—');
-const volume=state.preview?sample.earnings:local?practice.volume:e??0,model=m,target=(model+1)*C.boostStepUSD;
+showStat('price',p!==null?(C.offchainTest&&!state.preview?'TEST $':'$')+fmt(p,10):'—');showStat('balance',b!==null?fmt(b)+' $RIFTX':'—');showStat('earnings',e!==null?'$'+fmt(e):'—');showStat('multiplier',C.offchainMonitor&&!state.preview?(state.position?.eligibleMultiplier!=null?'Eligible x'+state.position.eligibleMultiplier:'—'):'x'+m);showStat('apr',C.offchainMonitor&&!state.preview?(state.position?.eligibleAPR!=null?'Potential '+state.position.eligibleAPR+'%':'—'):apr+'%');for(const k of ['total','staked','claim'])showStat(k,state.preview?fmt(sample[k])+' $RIFTX':local?fmt(k==='total'?practice.staked:practice[k],8)+' $RIFTX':state.position?.[k]!=null?state.position[k]+' $RIFTX':'—');
+const volume=state.preview?sample.earnings:local?practice.volume:e??0,model=C.offchainMonitor&&!state.preview?(state.position?.eligibleMultiplier??1):m,target=(model+1)*C.boostStepUSD;
 $('#boost-progress').textContent=!state.preview&&!local&&e===null?'Attribution pending':'$'+fmt(volume)+' / $'+fmt(target);
-$('#next-boost').textContent='Next: ×'+fmt(model+1)+' ('+fmt((model+1)*C.baseAPR)+'%)';
+$('#next-boost').textContent=C.offchainMonitor&&!state.preview?'Eligibility only · staking not active':('Next: ×'+fmt(model+1)+' ('+fmt((model+1)*C.baseAPR)+'%)');
 $('#progress-fill').style.width=Math.min(100,volume/target*100)+'%';
 const q=quote($('#amount').value,p,apr,C.feeBps,C.minimumUSDT);$('#equivalent').textContent=q?'≈ $'+fmt(q.value):'—';$('#estimate').textContent=q?'≈ '+fmt(q.annual)+' $RIFTX':'—';$('#minimum').textContent=p?fmt(C.minimumUSDT/p,8)+' $RIFTX':'—';
 for(const id of ['stake','claim','unstake'])$('#'+id).disabled=false;
-$('#stake-status').textContent=state.preview?'Illustrative preview — transactions disabled.':C.offchainTest?(C.offchainReady?'OFF-CHAIN TEST · Fictitious RIFTX only · No real funds or transfers.':'OFF-CHAIN TEST · Database unavailable.'):C.stakingConfigured?'Review amounts and fees before signing in Phantom.':'Practice balance · Local operations only.';
+$('#stake-status').textContent=state.preview?'Illustrative preview — transactions disabled.':C.offchainTest?(C.offchainReady?'OFF-CHAIN TEST · Fictitious RIFTX only · No real funds or transfers.':'OFF-CHAIN TEST · Database unavailable.'):C.offchainMonitor?(C.offchainReady?'LIVE CALLOUT MONITOR · Staking deposits and withdrawals are not available.':'Monitoring temporarily unavailable · Staking closed.'):C.stakingConfigured?'Review amounts and fees before signing in Phantom.':local?'Practice balance · Local operations only.':'Staking unavailable · No deposits accepted.';
 $('#chart-value').textContent=p?'$'+fmt(p,10):'—';drawChart();}
 function drawChart(){
   const points=state.preview?[.012,.0127,.0124,.0133,.0131,.0148,.0141,.0139,.0152,.016,.0157,.0173,.0164,.0182,.0186,.018,.0203,.021,.0204,.0221,.023,.0248]:state.history.map(item=>item.price);
@@ -88,7 +89,7 @@ async function stakingData(wallet, fields={}){
 async function refreshPosition(){
   const wallet=state.wallet,revision=++positionRevision;
   if(!wallet||state.preview)return;
-  if(C.offchainTest){if(!hasOffchainSession(wallet))return;try{const p=await offchainPosition(wallet);if(revision===positionRevision&&wallet===state.wallet){state.position=p;state.earnings=p.publishedEarnings;$('#verification-result').textContent=(p.scanStatus||'NOT_SCANNED').replaceAll('_',' ')+' · Test APR only';}}catch{if(revision===positionRevision&&wallet===state.wallet){state.position=null;state.earnings=null;}}render();return;}
+  if(offchainActive()){if(!hasOffchainSession(wallet))return;try{const p=await offchainPosition(wallet);if(revision===positionRevision&&wallet===state.wallet){state.position=p;state.earnings=p.publishedEarnings;$('#verification-result').textContent=(p.scanStatus||'NOT_SCANNED').replaceAll('_',' ')+(C.offchainMonitor?' · Monitoring only':' · Test APR only');}}catch{if(revision===positionRevision&&wallet===state.wallet){state.position=null;state.earnings=null;}}render();return;}
   if(!C.stakingProgram||!C.stakingAdmin)return;
   try{
     const position=await stakingData(wallet);
@@ -98,6 +99,7 @@ async function refreshPosition(){
 }
 let positionRevision=0, sending=false;
 async function transaction(kind){
+  if(C.offchainMonitor&&!state.preview)return modal('RIFT VAULT NOT ACTIVE','Callout monitoring is available. Real staking, rewards and withdrawals remain disabled until custody and reserves have been verified. Do not send funds.');
   if(C.offchainTest&&!state.preview)return offchainTrade(kind);
   if(practiceMode())return practiceTrade(kind);
   if(state.preview)return modal('DESIGN PREVIEW','Exit preview to use your wallet.');
@@ -134,7 +136,7 @@ async function transaction(kind){
 }
 async function ensureOffchain(){
  const wallet=state.wallet;if(!wallet||state.preview)throw Error('Connect Phantom and exit preview');
- if(!C.offchainReady)throw Error('Test database unavailable');
+ if(!C.offchainReady)throw Error('Off-chain database unavailable');
  if(!hasOffchainSession(wallet)){const p=await loginOffchain(provider());if(wallet!==state.wallet)throw Error('Wallet changed');state.position=p;state.earnings=p.publishedEarnings;render();}
  return wallet;
 }
@@ -156,7 +158,7 @@ $('#verify-callouts').onclick=async()=>{
   const wallet=state.wallet,button=$('#verify-callouts'),output=$('#verification-result');
   if(!wallet||state.preview)return modal('VERIFY CALLOUT','Connect Phantom and exit design preview to verify earnings.');
   button.disabled=true;output.textContent='Waiting for wallet signature…';
-  if(C.offchainTest){try{await ensureOffchain();await refreshPosition();if(wallet===state.wallet)output.textContent=(state.position?.scanStatus||'NOT_SCANNED').replaceAll('_',' ')+' · '+(state.position?.publishedEarnings==null?'Token attribution pending':fmt(state.position.publishedEarnings)+' USDC verified · Test APR only');}catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}return;}
+  if(offchainActive()){try{await ensureOffchain();await refreshPosition();if(wallet===state.wallet)output.textContent=(state.position?.scanStatus||'NOT_SCANNED').replaceAll('_',' ')+' · '+(state.position?.publishedEarnings==null?'Token attribution pending':fmt(state.position.publishedEarnings)+' USDC verified'+(C.offchainMonitor?' · Eligibility only':' · Test APR only'));}catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}return;}
   try{
     const result=await verifyCallouts(provider(),'');
     if(wallet!==state.wallet||state.preview)return;
