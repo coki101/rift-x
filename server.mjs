@@ -1,7 +1,7 @@
 import {CONFIG,stakingConfigured} from './runtime-config.mjs';
 import {handleVerifier} from './RIFT-X-callout-verifier/src/server.mjs';
 import http from 'node:http';
-import {enabled as offchainEnabled,offchainReady,initializeOffchain,handleOffchain} from './engines/service.mjs';
+import {enabled as offchainEnabled,testMode,monitorOnly,offchainReady,initializeOffchain,handleOffchain} from './engines/service.mjs';
 import {readFile,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -27,11 +27,11 @@ const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://localhost');
  if(u.pathname==='/config.js'){
    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
-   return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!offchainEnabled&&stakingConfigured(),offchainTest:offchainEnabled,offchainReady:offchainReady()})+');');
+   return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!offchainEnabled&&stakingConfigured(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady()})+');');
  }
- if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!offchainEnabled&&stakingConfigured(),offchainTest:offchainEnabled,offchainReady:offchainReady(),calloutVerifierInstalled:true});
+ if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!offchainEnabled&&stakingConfigured(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady(),calloutVerifierInstalled:true});
  if(u.pathname==='/api/staking'){
-   if(offchainEnabled)return json(res,503,{error:'On-chain operations disabled during off-chain tests'});
+   if(offchainEnabled)return json(res,503,{error:'On-chain operations disabled in off-chain mode'});
    if(!CONFIG.stakingProgram||!CONFIG.stakingAdmin||!CONFIG.mint)return json(res,503,{error:'Rift Vault staking is awaiting activation'});
    if(!isAddress(u.searchParams.get('owner')))return json(res,400,{error:'Invalid wallet'});
    const {stakingRequest}=await import('./staking-api.mjs');
