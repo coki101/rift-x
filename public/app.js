@@ -106,7 +106,7 @@ async function transaction(kind){
   if(C.offchainTest&&!state.preview)return offchainTrade(kind);
   if(practiceMode())return practiceTrade(kind);
   if(state.preview)return modal('DESIGN PREVIEW','Exit preview to use your wallet.');
-  if(!C.stakingProgram||!C.stakingAdmin||!C.mint)return modal('RIFT VAULT','Rift Vault staking is awaiting activation. You can trade $RIFTX on Pump.fun.');
+  if(!C.stakingConfigured||!C.stakingProgram||!C.stakingAdmin||!C.mint)return modal('RIFT VAULT OFFLINE','The custody engine is disabled or not configured on the server. No deposits are accepted. Contact the operator.');
   const wallet=state.wallet;
   if(!wallet)return modal('CONNECT WALLET','Connect Phantom to manage your position.');
   if(kind==='unstake'&&!countdown(C.unlockAt).ended)return modal('CAPITAL LOCKED','Principal unlocks on December 5, 2026 at 19:00 UTC.');
@@ -139,7 +139,7 @@ async function transaction(kind){
 }
 async function ensureCustody(){
  const wallet=state.wallet;if(!wallet||state.preview)throw Error('Connect Phantom and exit preview');
- if(!C.custodyReady)throw Error('Custody unavailable. Do not send funds.');
+ if(!C.custodyReady)throw Error('Custody initialization failed. The operator must check DATABASE_URL, the Solana token accounts and server logs. Do not send funds.');
  if(!hasCustody(wallet)){const p=await custodyLogin(provider());if(wallet!==state.wallet)throw Error('Wallet changed');state.position=p;render();}
  return wallet;
 }
