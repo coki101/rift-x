@@ -28,7 +28,7 @@ async function inspect(role,owner,ata){
  console.log(role+': READY '+ata.toBase58()+' | raw balance '+a.amount.toString());return true;
 }
 console.log('Mainnet mint: '+mint.toBase58());
-for(const [role,value] of Object.entries(wallets)){
+for(const [role,value] of Object.entries(wallets).filter(([role])=>role!=='treasury')){
  const owner=new PublicKey(value),ata=getAssociatedTokenAddressSync(mint,owner,false,program);
  console.log(role+' wallet: '+owner.toBase58());
  if(!await inspect(role,owner,ata))missing.push({role,owner,ata});
@@ -50,8 +50,8 @@ if(missing.length&&mode==='--create'){
  const confirmation=await conn.confirmTransaction({...latest,signature:sig},'finalized');
  if(confirmation.value.err)throw Error('ATA creation failed; inspect signature');
  for(const {role,owner,ata} of missing)if(!await inspect(role,owner,ata))throw Error('Account still missing');
- console.log('All custody ATAs confirmed. Redeploy RIFT X to rerun startup checks.');
+ console.log('Both required custody ATAs confirmed. Redeploy RIFT X to rerun startup checks.');
 }else if(missing.length){
  console.log('Missing accounts: '+missing.map(x=>x.role).join(', ')+'. Run with --create only on the local operator machine, or create these ATAs independently.');
  process.exitCode=2;
-}else console.log('All three custody ATAs exist. No transaction sent.');
+}else console.log('Both required custody ATAs exist; Treasury uses native SOL. No transaction sent.');
