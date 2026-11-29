@@ -12,6 +12,7 @@ async function auth(wallet,path,data){if(!hasCustody(wallet))throw Error('Sign i
 export const custodyPosition=wallet=>auth(wallet,'position');
 export const custodyOrder=(wallet,id,kind,amount)=>auth(wallet,'order',{id,kind,amount});
 export const custodyReceipt=(wallet,id,signature)=>auth(wallet,'receipt',{id,signature});
+export const recoverCustodyPayout=(wallet,id)=>auth(wallet,'recover-payout',{id});
 export const custodyPayoutSignature=(wallet,id,wire)=>auth(wallet,'payout-signature',{id,wire});
 async function sdk(){if(!window.solanaWeb3)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='/wallet-sdk.js';s.onload=resolve;s.onerror=()=>reject(Error('Wallet SDK unavailable'));document.head.append(s);});return window.solanaWeb3;}
 async function checkedTransaction(provider,wallet,order){
