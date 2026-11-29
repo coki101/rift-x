@@ -41,3 +41,33 @@ function validate(tx,q){
 $('sign').onclick=()=>guarded(async()=>{if(!quote||submitted)throw Error('Prepare a new quote after checking status.');const p=provider(),q=quote;if(p?.publicKey?.toString()!==wallet)throw Error('Administrator wallet changed');const lib=await sdk(),tx=lib.Transaction.from(Uint8Array.from(atob(q.wire),c=>c.charCodeAt(0)));validate(tx,q);submitted=true;$('sign').disabled=true;$('prepare').disabled=true;try{const result=await p.signAndSendTransaction(tx);tell('Submitted: '+result.signature+' · Refresh status after finality.');$('review').hidden=true;quote=null;}catch(e){tell('Transaction not confirmed. Check Phantom history before retrying. '+e.message);$('review').hidden=true;quote=null;}await refresh();});
 $('initialize').onclick=()=>guarded(async()=>{const r=await api('initialize',{});draw(r.status);tell(r.status.custodyReady?'Vault engine initialized. Real funds remain disabled.':'Engine not ready: '+r.status.diagnostic);});
 const p=provider();p?.on?.('accountChanged',()=>{clear();tell('Wallet changed; sign in again.');});p?.on?.('disconnect',()=>{clear();tell('Wallet disconnected.');});
+
+async function loadVolumeReviews(){
+ const list=$('volume-reviews');list.textContent='Loading…';
+ try{
+ const result=await api('volume-reviews');
+ const cards=result.reviews.map(r=>{
+  const card=document.createElement('article');card.className='volume-review-card';
+  const heading=document.createElement('h3');heading.textContent='Reported $'+r.reportedUSD;
+  const owner=document.createElement('p');owner.textContent='Wallet: '+r.wallet;
+  const link=document.createElement('a');link.href=r.link;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open callout on Pump.fun';
+  const volume=document.createElement('input');volume.type='text';volume.inputMode='decimal';volume.placeholder='Independently checked USD volume';volume.setAttribute('aria-label','Reviewed USD volume');
+  const note=document.createElement('textarea');note.placeholder='Evidence checked or reason for rejection';note.maxLength=300;note.setAttribute('aria-label','Review note');
+  const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' I independently checked wallet, RIFTX mint and attributed volume.'));
+  const approve=document.createElement('button');approve.textContent='MARK AS OPERATOR REVIEWED';
+  const reject=document.createElement('button');reject.textContent='REJECT';reject.className='secondary';
+  const status=document.createElement('p');status.setAttribute('role','status');
+  async function decision(type){
+   if(type==='REVIEWED'&&(!check.checked||!/^\d{1,20}(?:\.\d{1,2})?$/.test(volume.value.trim()))){status.textContent='Independent evidence confirmation and valid USD amount required.';return;}
+   if(!note.value.trim()){status.textContent='Provide a review note.';return;}
+   approve.disabled=reject.disabled=true;
+   try{await api('volume-review',{wallet:r.wallet,revision:r.revision,decision:type,volumeUSD:volume.value.trim(),confirmEvidence:check.checked,note:note.value.trim()});await loadVolumeReviews();}
+   catch(e){status.textContent=e.message;approve.disabled=reject.disabled=false;}
+  }
+  approve.onclick=()=>decision('REVIEWED');reject.onclick=()=>decision('REJECTED');
+  card.append(heading,owner,link,volume,note,label,approve,reject,status);return card;
+ });
+ list.replaceChildren(...cards);if(!cards.length)list.textContent='No pending volume reviews.';
+ }catch(e){list.textContent=e.message;}
+}
+$('load-volume-reviews').onclick=()=>guarded(loadVolumeReviews);
