@@ -29,12 +29,13 @@ $('cancel').onclick=()=>{quote=null;$('review').hidden=true;};
 async function sdk(){if(!window.solanaWeb3)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='/wallet-sdk.js';s.onload=resolve;s.onerror=()=>reject(Error('Wallet SDK unavailable'));document.head.append(s);});return window.solanaWeb3;}
 function validate(tx,q){
  const key=k=>k.toBase58();
- if(key(tx.feePayer)!==wallet||tx.recentBlockhash!==q.blockhash||tx.instructions.length!==q.rows.length||q.mint!==view.mint||q.tokenProgram!==view.tokenProgram)throw Error('Unexpected transaction');
+ if(key(tx.feePayer)!==wallet||tx.recentBlockhash!==q.blockhash||tx.instructions.length!==q.rows.length||q.mint!==view.mint||q.tokenProgram!==view.tokenProgram||new Set(q.rows.map(r=>r.role)).size!==q.rows.length||!['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'].includes(q.tokenProgram))throw Error('Unexpected transaction');
  for(let i=0;i<tx.instructions.length;i++){
   const ix=tx.instructions[i],r=q.rows[i],expected=view.rows.find(x=>x.role===r.role);
   if(!expected||expected.owner!==r.owner||expected.ata!==r.ata||expected.status!=='MISSING')throw Error('Account changed; refresh setup');
   const keys=[wallet,r.ata,r.owner,q.mint,'11111111111111111111111111111111',q.tokenProgram];
-  if(key(ix.programId)!=='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'||ix.data.length!==1||ix.data[0]!==1||ix.keys.length!==keys.length||ix.keys.some((k,j)=>key(k.pubkey)!==keys[j]||k.isSigner!==(j===0)||k.isWritable!==(j===0||j===1)))throw Error('Unsafe or unexpected instruction');
+  const writable=new Set([wallet,...q.rows.map(x=>x.ata)]);
+  if(key(ix.programId)!=='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'||ix.data.length!==1||ix.data[0]!==1||ix.keys.length!==keys.length||ix.keys.some((k,j)=>key(k.pubkey)!==keys[j]||k.isSigner!==(keys[j]===wallet)||k.isWritable!==writable.has(keys[j])))throw Error('Unsafe or unexpected instruction');
  }
 }
 $('sign').onclick=()=>guarded(async()=>{if(!quote||submitted)throw Error('Prepare a new quote after checking status.');const p=provider(),q=quote;if(p?.publicKey?.toString()!==wallet)throw Error('Administrator wallet changed');const lib=await sdk(),tx=lib.Transaction.from(Uint8Array.from(atob(q.wire),c=>c.charCodeAt(0)));validate(tx,q);submitted=true;$('sign').disabled=true;$('prepare').disabled=true;try{const result=await p.signAndSendTransaction(tx);tell('Submitted: '+result.signature+' · Refresh status after finality.');$('review').hidden=true;quote=null;}catch(e){tell('Transaction not confirmed. Check Phantom history before retrying. '+e.message);$('review').hidden=true;quote=null;}await refresh();});
