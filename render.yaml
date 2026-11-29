@@ -16,3 +16,5 @@ services:
         value: "no"
       - key: DATABASE_URL
         sync: false
+      - key: RIFT_CUSTODY_ENABLED
+        value: "no"
