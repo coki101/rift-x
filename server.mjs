@@ -1,6 +1,7 @@
 import {CONFIG,stakingConfigured} from './runtime-config.mjs';
 import {handleVerifier} from './RIFT-X-callout-verifier/src/server.mjs';
 import http from 'node:http';
+import {custodyEnabled,custodyReady,initializeCustody,handleCustody} from './custody/service.mjs';
 import {enabled as offchainEnabled,testMode,monitorOnly,offchainReady,initializeOffchain,handleOffchain} from './engines/service.mjs';
 import {readFile,stat} from 'node:fs/promises';
 import path from 'node:path';
@@ -14,8 +15,10 @@ const cache=new Map();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function getJSON(url,options={}){const r=await fetch(url,{...options,signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error('Upstream unavailable');return r.json();}
 if(offchainEnabled){try{await initializeOffchain(CONFIG.mint);}catch(e){console.error('Off-chain test mode not ready:',e.code||e.name);}}
+if(custodyEnabled){try{await initializeCustody(CONFIG.mint);}catch(e){console.error('Custody not ready:',e.code||e.name);}}
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');
+ if(req.url?.startsWith('/api/custody/'))return handleCustody(req,res);
  if(req.url?.startsWith('/api/offchain/'))return handleOffchain(req,res);
  if(['/api/callouts/verify','/api/callouts/challenge','/api/callouts/health'].includes(req.url)){
    if(req.url.endsWith('/verify') && process.env.RIFT_MINT && process.env.RIFT_MINT!==CONFIG.mint)return json(res,503,{error:'Verifier mint differs from site configuration'});
@@ -27,11 +30,11 @@ const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://localhost');
  if(u.pathname==='/config.js'){
    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
-   return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!offchainEnabled&&stakingConfigured(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady()})+');');
+   return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady()})+');');
  }
- if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!offchainEnabled&&stakingConfigured(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady(),calloutVerifierInstalled:true});
+ if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady(),calloutVerifierInstalled:true});
  if(u.pathname==='/api/staking'){
-   if(offchainEnabled)return json(res,503,{error:'On-chain operations disabled in off-chain mode'});
+   if(offchainEnabled||custodyEnabled)return json(res,503,{error:'On-chain operations disabled in off-chain mode'});
    if(!CONFIG.stakingProgram||!CONFIG.stakingAdmin||!CONFIG.mint)return json(res,503,{error:'Rift Vault staking is awaiting activation'});
    if(!isAddress(u.searchParams.get('owner')))return json(res,400,{error:'Invalid wallet'});
    const {stakingRequest}=await import('./staking-api.mjs');
