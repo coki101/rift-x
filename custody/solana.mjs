@@ -12,7 +12,7 @@ export async function connectCustody(mint,env=process.env){
  const owners=await checkStage('WALLET_CONFIG_INVALID',()=>resolveWallets(env));
  const connection=await checkStage('RPC_CONFIG_INVALID',()=>new Connection(env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized'));
  const genesis=await checkStage('RPC_UNAVAILABLE',()=>connection.getGenesisHash());
- if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')throw Object.assign(Error('Incorrect Solana network'),{code:'RPC_WRONG_NETWORK'});
+ if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Object.assign(Error('Incorrect Solana network'),{code:'RPC_WRONG_NETWORK'});
  const m=await checkStage('MINT_INVALID',()=>key(mint)),mintAccount=await checkStage('RPC_MINT_LOOKUP_FAILED',()=>connection.getAccountInfo(m,'finalized'));
  if(!mintAccount)throw Object.assign(Error('Mint not found'),{code:'MINT_NOT_FOUND'});
  const program=mintAccount?.owner;if(!program||!program.equals(TOKEN_PROGRAM_ID)&&!program.equals(TOKEN_2022_PROGRAM_ID))throw Object.assign(Error('Unsupported token program'),{code:'MINT_PROGRAM_UNSUPPORTED'});
