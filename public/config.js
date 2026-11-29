@@ -1,6 +1,6 @@
 // Public configuration. Never place private keys or API secrets here.
 export const CONFIG = Object.freeze({
-  name: 'RIFT X', symbol: 'RIFTX', mint: 'CRppwnv8jq9mF271QrGb6Zng4NCMZ2Muw5hTydBWpump',
+  name: 'RIFT X', symbol: 'RIFTX', mint: '', // Fill ONLY after the real RIFTX token is created,
   links: { pumpfun: '', x: '', telegram: '' },
   unlockAt: '2026-12-05T19:00:00Z',
   minimumUSDT: 20, baseAPR: 30, boostStepUSD: 10, feeBps: 100,
