@@ -2,7 +2,15 @@ import {readFile} from 'node:fs/promises';
 import {randomBytes,randomUUID,timingSafeEqual,verify,createHash} from 'node:crypto';
 import {address,walletKey} from '../RIFT-X-callout-verifier/src/core.mjs';
 import {quoteUnits,displayUnits,split,settleTime,maximumReward,assertMinimum,requestChange} from './math.mjs';
-export const custodyEnabled=process.env.RIFT_CUSTODY_ENABLED==='yes';
+import {resolveWallets} from './wallet-config.mjs';
+// Select the off-chain engine when wallet addresses are configured, unless explicitly disabled.
+// This never enables real transfers: RIFT_REAL_FUNDS and the persistent operator pause remain independent.
+function custodyMode(env=process.env){
+ if(env.RIFT_CUSTODY_ENABLED!==undefined)return env.RIFT_CUSTODY_ENABLED==='yes';
+ if(env.RIFT_OFFCHAIN_TEST==='yes')return false;
+ try{resolveWallets(env);return true;}catch{return false;}
+}
+export const custodyEnabled=custodyMode();
 const end=Date.parse('2026-12-05T19:00:00Z');
 const origin=process.env.WEB_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:3000';
 let pool,chain,ready=false,busy=false;
