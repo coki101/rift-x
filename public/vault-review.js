@@ -14,7 +14,7 @@ export function decimalUnits(value,decimals=9){
 }
 export function normalizedAmount(value,decimals=9){
  if(value==null||!Number.isFinite(Number(value))||Number(value)<0)return null;
- if(typeof value==='string'&&decimalUnits(value,decimals)!==null)return value;
+ if(decimalUnits(String(value),decimals)!==null)return String(value);
  if(typeof value!=='number'||!Number.isSafeInteger(Math.floor(value*10**decimals)))return null;
  const n=Math.floor(value*10**decimals);
  return (n/10**decimals).toFixed(decimals).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
@@ -49,7 +49,41 @@ export function createVaultReview(kind,options={}){
   set('usd',usd===null?'USD value unavailable':'≈ $'+usd.toLocaleString('en-US',{maximumFractionDigits:2}));
   set('gross',n===null||n===0n?'—':raw+' RIFTX');
   set('minimum',kind==='stake'?'Min. $'+(options.minimum||20)+' equivalent':'');
-  if(!locked)button.disabled=!enabled||n===null||n===0n||available!==null&&n>available||kind==='stake'&&usd!==null&&usd<(options.minimum||20);
+  const invalid=raw&&(n===null?'Enter a valid amount with at most '+decimals+' decimal places.':n===0n?'Amount must be greater than zero.':available!==null&&n>available?'Amount exceeds available balance.':kind==='stake'&&usd!==null&&usd<(options.minimum||20)?'Minimum stake is 
+  max.disabled=locked||!enabled||balance===null;
+  input.disabled=locked||!enabled;
+ }
+ function status(label,tone='neutral'){set('state',label);root.dataset.status=tone;}
+ function notice(v){set('notice',v);}
+ function message(v,tone='neutral'){feedback.textContent=v||'';feedback.hidden=!v;feedback.dataset.tone=tone;}
+ function label(v){root.querySelector('.vr-action-label').textContent=v;}
+ function update(data){
+  if(data.decimals!==undefined)decimals=data.decimals;
+  balance=normalizedAmount(data.balance,decimals);price=Number.isFinite(data.price)&&data.price>0?data.price:null;
+  set('balance',balance===null?'—':balance+' RIFTX');set('apr',data.apr===undefined?'30%':String(data.apr)+'%');
+  set('boost',data.multiplier===undefined?'×1':'×'+data.multiplier);
+  set('unlock',data.unlock||'—');enabled=Boolean(data.enabled);
+  if(!input.value&&data.fillBalance&&balance!==null)input.value=balance;
+  status(data.status||'Ready for review',data.tone||'neutral');notice(data.notice||'Review your amount and the exact SOL fees before signing.');
+  refresh();
+ }
+ input.value=initial;
+ input.addEventListener('input',()=>{message('');refresh();if(input.getAttribute('aria-invalid')==='true')message('Check the amount, available balance and minimum stake.','error');});
+ max.addEventListener('click',()=>{if(balance!==null){input.value=balance;message('');refresh();}});
+ function quote(order){
+  input.value=order.gross;locked=true;input.disabled=true;max.disabled=true;
+  set('quote-tag','EXACT QUOTE');set('gross',order.gross+' RIFTX');
+  set('fee',formatLamports(order.feeLamports)+' SOL');set('network',formatLamports(order.networkFeeLamports)+' SOL');
+  set('total',formatLamports(BigInt(order.feeLamports)+BigInt(order.networkFeeLamports))+' SOL');
+  set('treasury',order.solFee.destination);root.querySelector('.vr-treasury').hidden=false;
+  status('Quote ready','ready');notice(kind==='stake'?'The full RIFTX amount is credited only after finality. SOL fees are paid separately.':'The platform fee and payout execute together. Both your signature and operator approval are required before the quote expires.');
+  label(kind==='stake'?'CONFIRM IN PHANTOM':'AUTHORIZE IN PHANTOM');
+  message('Quote expires at '+new Date(order.expires).toLocaleTimeString('en-GB',{timeZone:'UTC'})+' UTC. Review before signing.');
+ }
+ return {root,button,input,update,quote,status,notice,message,label,refresh,amount:()=>input.value.trim(),lock(){locked=true;input.disabled=true;max.disabled=true;},setEnabled(value){enabled=Boolean(value);refresh();}};
+}
++(options.minimum||20)+' equivalent.':'');
+  input.setAttribute('aria-invalid',String(Boolean(invalid)));if(!locked)button.disabled=!enabled||n===null||n===0n||Boolean(invalid);
   max.disabled=locked||!enabled||balance===null;
   input.disabled=locked||!enabled;
  }
