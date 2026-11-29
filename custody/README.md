@@ -47,3 +47,6 @@ Before launch the setup shows all three configured wallet addresses. Only Princi
 
 ## Fee-model compatibility
 Native SOL is the only supported real-custody fee currency (SOL_V1). The old Anchor contract is disabled because it deducts RIFTX. Existing custody database fingerprints from the token-fee implementation intentionally fail closed; do not delete or reset existing accounting data. A reviewed migration is required if any previous live ledger exists. The legacy test/preview models remain non-financial. No actual SOL or RIFTX transfers have been executed in this update.
+
+## RPC recovery
+Transient startup failures schedule a single automatic retry after 30 seconds, backing off to at most five minutes. Each custody RPC HTTP request is bounded to 12 seconds and HTTP status codes are logged without URLs. A wrong-network response, missing mint/ATA, configuration or database fingerprint mismatch does not trigger a retry. The browser refreshes custody health rather than retaining the startup status. A successful engine restart does not clear a persistent operator pause or enable RIFT_REAL_FUNDS. A dedicated, trusted production Mainnet RPC URL should be configured in Render using SOLANA_RPC_URL; never expose its credential in public config or GitHub. No provider or paid resource is automatically provisioned.
