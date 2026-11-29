@@ -1,6 +1,7 @@
 import {custodyLogin,hasCustody,custodyPosition,custodyOrder,custodyReceipt,signDeposit,signPayout,custodyPayoutSignature,custodyStakeSignature,recoverCustodyPayout,clearCustody} from './custody-client.js';
 import {loginOffchain,hasOffchainSession,offchainPosition,offchainOperation,clearOffchainSession} from './offchain-client.js';
 import {verifyCallouts} from '/callout-client.js';
+import {createVaultReview,decimalUnits} from './vault-review.js';
 import {CONFIG as C} from './config.js';
 import {multiplier,countdown,quote,isAddress,volumeBoost} from './logic.mjs';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -15,7 +16,7 @@ $('#characters').innerHTML=characters.map(c=>charCard(c)).join('');$('#dashboard
 $('#timeline').innerHTML=timeline.map((t,i)=>`<article class="panel timeline-card"><img src="assets/${t[0]}.webp" alt="" loading="lazy"><div><h3>${t[1]}</h3><p>${t[2]}</p></div></article>`).join('');
 $('#files-list').innerHTML=files.map((f,i)=>`<button class="panel file-card" data-file="${i}"><img src="assets/${f[0]}.webp" alt="" loading="lazy"><div><h3>${f[1]}</h3><span class="tag ${i===1?'blue':i===3?'gold':''}">${f[2]}</span><p>${f[3]}</p></div></button>`).join('');
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3500);}
-function modal(title,content){$('#modal-title').textContent=title;$('#modal-body').replaceChildren();if(typeof content==='string'){const p=document.createElement('p');p.textContent=content;$('#modal-body').append(p);}else $('#modal-body').append(content);if(!$('#modal').open)$('#modal').showModal();}
+function modal(title,content){$('#modal').classList.toggle('premium-vault',typeof content!=='string'&&content.classList?.contains('vault-review'));$('#modal-title').textContent=title;$('#modal-body').replaceChildren();if(typeof content==='string'){const p=document.createElement('p');p.textContent=content;$('#modal-body').append(p);}else $('#modal-body').append(content);if(!$('#modal').open)$('#modal').showModal();}
 $('#close-modal').onclick=$('#modal-ok').onclick=()=>$('#modal').close();$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))$('#modal').close()});
 $$('[data-file]').forEach(b=>b.onclick=()=>{const f=files[+b.dataset.file];modal(f[1],f[4]);});
 function updateCountdown(){const t=countdown(C.unlockAt);$$('[data-countdown]').forEach(el=>{const values=[t.days,t.hours,t.minutes,t.seconds];if(!el.children.length)el.innerHTML=['DAYS','HOURS','MINUTES','SECONDS'].map(l=>`<div><b>00</b><small>${l}</small></div>`).join('');[...el.querySelectorAll('b')].forEach((b,i)=>b.textContent=String(values[i]).padStart(2,'0'));});$('[data-count-title]').textContent=t.ended?'THE NEW REALITY':'REALITY RESET INCOMING';$('#unstake').textContent=t.ended?'UNSTAKE':'🔒 UNSTAKE';$('#unstake').setAttribute('aria-disabled',String(!t.ended));}
@@ -102,8 +103,7 @@ async function refreshPosition(){
 }
 let positionRevision=0, sending=false;
 async function transaction(kind){
-  if(tokenPending()&&!state.preview&&!practiceMode())return modal('RIFT VAULT — COMING SOON','RIFTX has not launched yet. Staking will open after the official token mint and vault checks are complete. No deposits are accepted.');
-  if(C.custodyEnabled&&!state.preview)return custodyTrade(kind);
+  if((tokenPending()&&!practiceMode())||state.preview||C.custodyEnabled)return custodyTrade(kind);
   if(C.offchainMonitor&&!state.preview)return modal('RIFT VAULT NOT ACTIVE','Callout monitoring is available. Real staking, rewards and withdrawals remain disabled until custody and reserves have been verified. Do not send funds.');
   if(C.offchainTest&&!state.preview)return offchainTrade(kind);
   if(practiceMode())return practiceTrade(kind);
@@ -150,41 +150,92 @@ async function ensureCustody(){
  if(!hasCustody(wallet)){const p=await custodyLogin(provider());if(wallet!==state.wallet)throw Error('Wallet changed');state.position=p;render();}
  return wallet;
 }
+// Every action opens its dedicated review even before launch. The controls
+// only become actionable after the existing server-side safety gates pass.
 async function custodyTrade(kind){
- try{
- const wallet=await ensureCustody();
- if(state.position.paused)return modal('VAULT PAUSED',state.position.reason||'No deposits or new payout requests accepted.');
- const amount=kind==='stake'?$('#amount').value:state.position[kind==='unstake'?'staked':'claim'];
- if(!amount||Number(amount)<=0)return modal('AMOUNT REQUIRED','No available amount.');
- const box=document.createElement('div'),p=document.createElement('p'),button=document.createElement('button');
- p.textContent='CENTRALIZED CUSTODY · '+amount+' RIFTX · Platform fee: 1% in native SOL, paid separately. No RIFTX fee deduction. Network fee is additional. Capital locked until Dec 5, 19:00 UTC. Claims, compound and withdrawals require both your signature and operator approval before the quote expires. Base APR 30%; callout boosts not activated.';
- button.className='btn gold';button.textContent='GET EXACT SOL FEE';box.append(p,button);
- const id=crypto.randomUUID();let submitted=null,attempted=false,order=null,signedWire=null;
- const sol=x=>{const n=BigInt(x);return (n/1000000000n).toString()+'.'+(n%1000000000n).toString().padStart(9,'0');};
- button.onclick=async()=>{if(sending||wallet!==state.wallet||state.preview)return;sending=true;button.disabled=true;
- try{
- if(submitted){const result=await custodyReceipt(wallet,id,submitted);p.textContent='Transaction '+submitted+' · '+result.status;if(result.status==='FINALIZED'){button.hidden=true;await refreshPosition();}else{button.textContent='Check finality again';button.disabled=false;}return;}
- if(!order){
-  order=await custodyOrder(wallet,id,kind,amount);
-  if(wallet!==state.wallet||state.preview)return;
-  if(order.mint!==C.mint||!order.wire||order.feeCurrency!=='SOL')throw Error('Invalid quote or order already submitted');
-  p.textContent='RIFTX amount: '+order.gross+' · Platform fee: '+sol(order.feeLamports)+' SOL · Estimated network fee: '+sol(order.networkFeeLamports)+' SOL · Total SOL: '+sol(BigInt(order.feeLamports)+BigInt(order.networkFeeLamports))+' · Treasury: '+order.solFee.destination+'. '+(kind==='stake'?'All RIFTX goes into staking.':'Both signatures are required; no platform fee is transferred until the payout executes. Coordinate approval with the operator before signing.');
-  button.textContent=kind==='stake'?'CONFIRM IN PHANTOM':'AUTHORIZE PAYOUT IN PHANTOM';button.disabled=false;return;
+ if(sending)return toast('A transaction is already being reviewed.');
+ const wallet=state.wallet,initial=kind==='stake'?$('#amount').value:'';
+ const view=createVaultReview(kind,{amount:initial,minimum:C.minimumUSDT});
+ const {root,button}=view,alive=()=>root.isConnected&&$('#modal').open;
+ const unlock=new Date(C.unlockAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
+ const setView=(patch={})=>view.update({balance:kind==='stake'?state.balance:state.position?.[kind==='unstake'?'staked':'claim'],price:state.price,decimals:state.position?.decimals??9,apr:30,multiplier:1,unlock,fillBalance:kind!=='stake',...patch});
+ modal('RIFT VAULT',root);
+ const blocked=(status,notice)=>{setView({enabled:false,status,tone:'blocked',notice});view.label(status.toUpperCase());};
+ if(state.preview){setView({balance:null,price:null,fillBalance:false,enabled:false,status:'Design preview',tone:'blocked',notice:'Illustrative interface only. No transactions or financial balances are available in preview.'});view.label('DESIGN PREVIEW');return;}
+ if(tokenPending()){blocked('Awaiting token launch','The official RIFTX mint is not configured. This review is available before launch, but no deposits, rewards or withdrawals can be executed.');return;}
+ if(!C.custodyEnabled||!C.custodyReady){blocked('Vault unavailable','The custody engine is not ready. No funds are accepted. '+(C.custodyDiagnostic?.code||''));return;}
+ if(kind==='unstake'&&!countdown(C.unlockAt).ended){blocked('Capital locked','Principal unlocks '+new Date(C.unlockAt).toUTCString()+'.');return;}
+ if(['stake','compound'].includes(kind)&&countdown(C.unlockAt).ended){blocked('Staking period closed','The configured staking period has ended.');return;}
+ // First action authenticates the wallet; opening the modal itself does not request a signature.
+ let authenticated=false,order=null,submitted=null,signedWire=null,attempted=false,id=null,amount=null;
+ async function checkAccess(){
+  const current=await ensureCustody();
+  if(!alive()||current!==state.wallet||state.preview)return false;
+  if(!state.position){const p=await custodyPosition(current);if(!alive()||current!==state.wallet||state.preview)return false;state.position=p;}
+  if(state.position.paused){blocked('Vault paused',state.position.reason||'No new orders accepted while the vault is paused.');return false;}
+  authenticated=true;
+  setView({enabled:true,status:'Ready for review',tone:'ready',notice:kind==='stake'?'Deposit your full RIFTX amount. The 1% platform fee and network fee are paid separately in SOL.':'Your full RIFTX amount is retained. The SOL fee and token transfer execute together after both signatures.'});
+  view.label('GET EXACT SOL FEE');return true;
  }
- if(Date.now()>order.expires)throw Error('Quote expired. Close this review and check vault history before requesting again.');
- if(kind!=='stake'){
-  if(!signedWire)signedWire=await signPayout(provider(),wallet,order);
-  const r=await custodyPayoutSignature(wallet,id,signedWire);
-  modal('PAYOUT AUTHORIZED','Order '+id+' · '+r.status+'. The operator must co-sign before expiry. No SOL platform fee has been transferred yet. If it expires, the order requires recovery before retrying.');await refreshPosition();return;
+ function feedback(error){view.message(error?.message||String(error),'error');view.status('Review required','blocked');}
+ function pending(){view.status('Awaiting finality','neutral');view.label('CHECK FINALITY');view.button.disabled=false;}
+ async function checkFinality(){
+  const result=await custodyReceipt(wallet,id,submitted);
+  if(!alive())return;
+  if(result.status==='FINALIZED'){view.status('Transaction finalized','ready');view.message('Confirmed on Solana: '+submitted,'success');view.label('COMPLETED');view.button.disabled=true;await refreshPosition();refreshBalance();}
+  else{view.message('Transaction '+submitted+' · '+result.status);pending();}
  }
- if(attempted&&!signedWire)throw Error('Deposit already attempted. Check wallet history; never send twice.');
- attempted=true;if(!signedWire)signedWire=await signDeposit(provider(),wallet,order);
- const submittedOrder=await custodyStakeSignature(wallet,id,signedWire);submitted=submittedOrder.signature;
- p.textContent='Submitted '+submitted+' · Checking finality';
- const result=await custodyReceipt(wallet,id,submitted);p.textContent='Transaction '+submitted+' · '+result.status;if(result.status==='FINALIZED'){button.hidden=true;await refreshPosition();}else{button.textContent='Check finality again';button.disabled=false;}
- }catch(e){p.textContent=e.message+(attempted&&!submitted?' · Check Phantom history before attempting another deposit.':'');if(!attempted||submitted||signedWire)button.disabled=false;}finally{sending=false;}};
- modal(kind.toUpperCase()+' REVIEW',box);
- }catch(e){modal('RIFT VAULT',e.message);}
+ // A wallet must be connected using the normal Phantom flow.
+ if(!wallet){
+  setView({enabled:false,status:'Wallet not connected',notice:'Connect Phantom to load your balance and prepare a transaction.'});
+  view.label('CONNECT PHANTOM');button.disabled=false;
+  button.onclick=()=>{$('#modal').close();$('#wallet').click();};
+  return;
+ }
+ if(hasCustody(wallet)&&state.position?.paused===true){blocked('Vault paused',state.position.reason||'No new orders accepted while paused.');return;}
+ if(hasCustody(wallet)&&state.position&&!state.position.paused){
+  authenticated=true;
+  setView({enabled:true,status:'Ready for review',tone:'ready'});
+ }else{
+  setView({enabled:false,status:'Authentication required',notice:'Sign a one-time authentication message to load your real vault position. This does not transfer funds.'});
+  view.label('AUTHENTICATE WALLET');button.disabled=false;
+ }
+ button.onclick=async()=>{
+  if(sending||!alive()||wallet!==state.wallet||state.preview)return;
+  sending=true;button.disabled=true;
+  try{
+   if(!authenticated){await checkAccess();return;}
+   if(submitted){await checkFinality();return;}
+   if(!order){
+    if(!id){amount=view.amount();const n=decimalUnits(amount,state.position?.decimals??9);if(n===null||n<=0n)throw Error('Enter a valid positive RIFTX amount.');id=crypto.randomUUID();view.lock();}
+    const n=decimalUnits(amount,state.position?.decimals??9);
+    view.status('Fetching live quote','neutral');view.label('GETTING EXACT FEE');
+    const result=await custodyOrder(wallet,id,kind,amount);
+    if(!alive()||wallet!==state.wallet||state.preview)return;
+    if(result.id!==id||result.mint!==C.mint||!result.wire||result.feeCurrency!=='SOL'||decimalUnits(result.gross,result.decimals)!==n||!/^\d+$/.test(String(result.feeLamports))||!/^\d+$/.test(String(result.networkFeeLamports))||!isAddress(result.solFee?.destination)||!Number.isFinite(result.expires))throw Error('Invalid quote. Review vault history before retrying.');
+    order=result;view.quote(order);button.disabled=false;return;
+   }
+   if(Date.now()>order.expires){view.status('Quote expired','blocked');view.label('QUOTE EXPIRED');view.message('Close this review and check Vault History before requesting again.','error');return;}
+   view.status('Waiting for Phantom','neutral');view.label('CHECK YOUR WALLET');
+   if(kind!=='stake'){
+    if(!signedWire)signedWire=await signPayout(provider(),wallet,order);
+    if(wallet!==state.wallet||state.preview)throw Error('Wallet changed; check the order before retrying.');
+    const r=await custodyPayoutSignature(wallet,id,signedWire);
+    if(alive()){view.status('Awaiting operator approval','ready');view.label('REQUEST AUTHORIZED');view.message('Order '+id+' · '+r.status+'. No platform fee has been transferred yet. The operator must co-sign before expiry.');button.disabled=true;}
+    await refreshPosition();return;
+   }
+   if(attempted&&!signedWire)throw Error('Deposit already attempted. Check wallet history; never send twice.');
+   attempted=true;if(!signedWire)signedWire=await signDeposit(provider(),wallet,order);
+   if(wallet!==state.wallet||state.preview)throw Error('Wallet changed; check the order before retrying.');
+   const result=await custodyStakeSignature(wallet,id,signedWire);submitted=result.signature;
+   if(alive())await checkFinality();
+  }catch(e){
+   if(alive()){feedback(e);if(!authenticated){view.label('AUTHENTICATE WALLET');button.disabled=false;}
+    else if(submitted){view.label('CHECK FINALITY');button.disabled=false;}
+    else if(!order){view.label(id?'RETRY SAME QUOTE':'GET EXACT SOL FEE');if(id)button.disabled=false;else view.refresh();}
+    else if(Date.now()<=order.expires&&(!attempted||signedWire)){view.label(kind==='stake'?'CONFIRM IN PHANTOM':'AUTHORIZE IN PHANTOM');button.disabled=false;}}
+  }finally{sending=false;}
+ };
 }
 async function custodyHistory(){try{await ensureCustody();await refreshPosition();const box=document.createElement('div');for(const o of state.position?.orders||[]){const p=document.createElement('p');p.textContent=o.kind.toUpperCase()+' · '+o.gross+' RIFTX'+(o.feeSOL?' · Fee '+o.feeSOL+' SOL':'')+' · '+o.status+' · '+o.id+(o.signature?' · Finalized '+o.signature:o.submitted_signature?' · Signature '+o.submitted_signature:'');box.append(p);if((o.kind!=='stake'&&['REQUESTED','PREPARED','REVIEW'].includes(o.status))||(o.kind==='stake'&&o.status==='QUOTED'&&o.submitted_signature)){const b=document.createElement('button');b.className='btn muted';b.textContent='CHECK EXPIRED ORDER';b.onclick=async()=>{b.disabled=true;try{const r=await recoverCustodyPayout(state.wallet,o.id);if(r.status==='CANCELLED'){await refreshPosition();modal('ORDER RECOVERED',o.kind==='stake'?'The expired deposit was cancelled; no principal was credited. Check Phantom history for network fees.':'The expired payout was cancelled and the RIFTX ledger balance was restored.');}else modal('PAYOUT STATUS',r.status+' · '+(r.recovery||'Check vault history.'));}catch(e){modal('PAYOUT STATUS',e.message);}finally{b.disabled=false;}};box.append(b);}}if(!box.children.length)box.textContent='No orders yet.';modal('VAULT HISTORY',box);}catch(e){modal('VAULT HISTORY',e.message);}}
 async function ensureOffchain(){
@@ -222,10 +273,10 @@ $('#verify-callouts').onclick=async()=>{
     render();
   }catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}
 };
-if(C.custodyEnabled){const b=document.createElement('button');b.className='btn purple full';b.textContent='COMPOUND REWARDS';b.onclick=()=>custodyTrade('compound');$('#stake-status').before(b);const h=document.createElement('button');h.className='btn muted full';h.textContent='VAULT HISTORY';h.onclick=custodyHistory;$('#stake-status').before(h);}
+if(C.custodyEnabled||tokenPending()){const b=document.createElement('button');b.className='btn purple full';b.textContent='COMPOUND REWARDS';b.onclick=()=>custodyTrade('compound');$('#stake-status').before(b);const h=document.createElement('button');h.className='btn muted full';h.textContent='VAULT HISTORY';h.onclick=custodyHistory;$('#stake-status').before(h);}
 $('#stake').onclick=()=>transaction('stake');$('#claim').onclick=()=>transaction('claim');$('#unstake').onclick=()=>transaction('unstake');
 const provider=()=>window.phantom?.solana??(window.solana?.isPhantom?window.solana:null);
-function walletUpdate(address){clearCustody();clearOffchainSession();state.wallet=address||'';state.position=null;state.earnings=null;$('#verification-result').textContent='';refreshPosition();state.balance=null;$('#wallet').textContent=state.wallet?state.wallet.slice(0,4)+'…'+state.wallet.slice(-4):'Connect Wallet';$('#wallet-copy').textContent=state.wallet?'My Wallet: '+state.wallet.slice(0,4)+'…'+state.wallet.slice(-4)+' ▣':'My Wallet: Not connected ▣';render();refreshBalance();}
+function walletUpdate(address){if(state.wallet!==(address||'')&&$('#modal').classList.contains('premium-vault')&&$('#modal').open)$('#modal').close();clearCustody();clearOffchainSession();state.wallet=address||'';state.position=null;state.earnings=null;$('#verification-result').textContent='';refreshPosition();state.balance=null;$('#wallet').textContent=state.wallet?state.wallet.slice(0,4)+'…'+state.wallet.slice(-4):'Connect Wallet';$('#wallet-copy').textContent=state.wallet?'My Wallet: '+state.wallet.slice(0,4)+'…'+state.wallet.slice(-4)+' ▣':'My Wallet: Not connected ▣';render();refreshBalance();}
 $('#wallet').onclick=async()=>{const w=provider();if(!w)return modal('CONNECT PHANTOM','Install Phantom from its official website or open RIFT X in Phantom’s browser. No seed phrase is ever requested.');try{if(state.wallet){await w.disconnect();walletUpdate('');}else{const r=await w.connect();walletUpdate(r.publicKey.toString());toast('Wallet connected');}}catch(e){toast('Wallet connection cancelled or unavailable.');}};
 const w=provider();if(w?.on){w.on('accountChanged',key=>walletUpdate(key?.toString()||''));w.on('disconnect',()=>walletUpdate(''));w.connect({onlyIfTrusted:true}).then(r=>walletUpdate(r.publicKey.toString())).catch(()=>{});}
 async function copy(v){if(!v)return toast('Not configured yet.');try{await navigator.clipboard.writeText(v);toast('Copied to clipboard');}catch{modal('COPY ADDRESS',v);}}
