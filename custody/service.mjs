@@ -30,10 +30,11 @@ async function reconcile(db){
  const t=now();const list=(await db.query('SELECT * FROM '+pos)).rows;
  let principal=0n,rewards=0n;
  for(const row of list){const p=settleTime(account(row),t,end);principal+=p.principal;rewards+=p.claim+maximumReward(p.principal,end-p.last)+(p.principal>0n||p.remainder>0n?1n:0n);}
+ const height=await chain.blockHeight();
  const pending=(await db.query("SELECT kind,gross,net,details,status FROM "+orders+" WHERE status IN ('QUOTED','REQUESTED','PREPARED','REVIEW')")).rows;
  for(const o of pending){
  if(o.kind!=='stake'&&o.status==='QUOTED')continue;
- if(o.kind==='stake'){if(o.status==='QUOTED'&&o.details.expires<t)continue;rewards+=maximumReward(BigInt(o.net),end-Math.min(t,end))+1n;}
+ if(o.kind==='stake'){if(o.status==='QUOTED'&&!o.details.submittedSignature&&Number.isSafeInteger(o.details.lastValidBlockHeight)&&height>o.details.lastValidBlockHeight)continue;rewards+=maximumReward(BigInt(o.net),end-Math.min(t,end))+1n;}
  else if(o.kind==='unstake')principal+=BigInt(o.gross);
  else{rewards+=BigInt(o.gross);if(o.kind==='compound')rewards+=maximumReward(BigInt(o.net),end-Math.min(t,end))+1n;}
  }
@@ -88,6 +89,25 @@ async function finalize(id,signature,wallet){
  try{await reconcile(db);}catch{await pause(db,'Reconciliation unavailable after finalized transfer');}
  return {status:'FINALIZED'};
  });
+}
+async function submitStake(wallet,d){
+ const result=await transaction(async(db,c)=>{
+  const o=(await db.query('SELECT * FROM '+orders+' WHERE id=$1 FOR UPDATE',[d.id])).rows[0];
+  if(!o||o.wallet!==wallet||o.kind!=='stake')throw Error('Deposit unavailable');
+  if(o.status==='FINALIZED')return {id:o.id,status:'FINALIZED',signature:o.signature};
+  if(o.status!=='QUOTED')throw Error('Deposit not quoted');
+  if(o.details.submittedSignature)return {id:o.id,status:'AWAITING_FINALITY',signature:o.details.submittedSignature};
+  requireOpen(c);
+  if(now()>o.details.expires)throw Error('Deposit quote expired');
+  const signed=await chain.acceptUserSignature(d.wire,o.details);
+  await db.query('UPDATE '+orders+' SET details=$2 WHERE id=$1',[o.id,JSON.stringify({...o.details,signedWire:signed.wire,submittedSignature:signed.signature})]);
+  await event(db,'DEPOSIT_SIGNED',o.id,{signature:signed.signature});
+  return {id:o.id,status:'AWAITING_FINALITY',signature:signed.signature,wire:signed.wire};
+ });
+ // Persist the signed wire and its exact signature before broadcast. A lost
+ // network response can only be recovered using the same signature.
+ if(result.wire){try{const sig=await chain.broadcast(result.wire);if(sig!==result.signature)console.warn('Unexpected RPC signature response:',result.id);}catch{console.warn('Deposit broadcast outcome requires finality check:',result.id);}}
+ const {wire,...publicResult}=result;return publicResult;
 }
 async function submitPayout(wallet,d){
  return transaction(async(db,c)=>{
@@ -207,6 +227,7 @@ export async function handleCustody(req,res){
  const wallet=session.wallet;
  if(req.method==='GET'&&route==='position')return send(res,200,await state(wallet));
  if(req.method==='POST'&&route==='order'){const r=await newOrder(wallet,await body(req));return send(res,r.error?409:200,r);}
+ if(req.method==='POST'&&route==='stake-signature')return send(res,200,await submitStake(wallet,await body(req)));
  if(req.method==='POST'&&route==='recover-payout')return send(res,200,await cancelExpiredPayout((await body(req)).id,wallet));
  if(req.method==='POST'&&route==='payout-signature'){const r=await submitPayout(wallet,await body(req));return send(res,r.error?409:200,r);}
  if(req.method==='POST'&&route==='receipt'){const d=await body(req);return send(res,200,await finalize(d.id,d.signature,wallet));}
