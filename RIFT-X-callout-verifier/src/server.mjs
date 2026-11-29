@@ -1,7 +1,7 @@
-import {CONFIG as site} from '../../public/config.js';
+import {CONFIG as site} from '../../runtime-config.mjs';
 import http from 'node:http';
 import {config,createChallenges,pumpClient,inspectCallout,settle,address} from './core.mjs';
-const c=config({...process.env,RIFT_MINT:process.env.RIFT_MINT||site.mint}), challenges=createChallenges(c.origin), pump=pumpClient(c);
+const c=config({...process.env,RIFT_MINT:site.mint}), challenges=createChallenges(c.origin), pump=pumpClient(c);
 let active=0, windowStart=Date.now(), requests=0;
 function send(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));}
 async function body(req){if(!String(req.headers['content-type']).startsWith('application/json'))throw Error('JSON required');let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>4096)throw Error('Body too large');chunks.push(chunk);}return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
@@ -15,6 +15,7 @@ export async function handleVerifier(req,res){
  if(req.method==='GET'&&req.url==='/api/health')return send(res,200,{ok:true,projectConfigured:address(c.mint),pumpConfigured:!!(c.approved&&c.key),settlementConfigured:!!(c.settlementApproved&&c.keyFile&&c.sources.length&&c.cap),automaticPublishing:false});
  if(req.method!=='POST'||!['/api/callouts/challenge','/api/callouts/verify'].includes(req.url))return send(res,404,{error:'Not found'});
  try{
+ if(!address(c.mint))return send(res,503,{error:'Awaiting official token launch',code:'PRE_LAUNCH'});
  const data=await body(req);
  if(req.url.endsWith('/challenge'))return send(res,200,challenges.issue(data.wallet));
  if(!challenges.consume(data))return send(res,401,{error:'Wallet signature invalid or expired'});
