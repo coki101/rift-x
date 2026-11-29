@@ -1,8 +1,8 @@
 import {createRequire} from 'node:module';
-import {checkTransferReceipt} from './math.mjs';
+import {checkSolFeeReceipt} from './math.mjs';
 import {resolveWallets} from './wallet-config.mjs';
 const require=createRequire(import.meta.url);
-const {Connection,PublicKey,Transaction,TransactionInstruction}=require('@solana/web3.js');
+const {Connection,PublicKey,Transaction,TransactionInstruction,SystemProgram}=require('@solana/web3.js');
 const {getMint,getAccount,getAssociatedTokenAddressSync,createTransferCheckedInstruction,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,getExtensionTypes,ExtensionType}=require('@solana/spl-token');
 const MEMO='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const key=s=>new PublicKey(s);
@@ -20,40 +20,50 @@ export async function connectCustody(mint,env=process.env){
  function validateMint(i){if(i.freezeAuthority||i.decimals>9||i.decimals!==info.decimals||getExtensionTypes(i.tlvData).some(x=>![ExtensionType.MetadataPointer,ExtensionType.TokenMetadata].includes(x)))throw Error('Unsupported mint configuration or extension');}
  await checkStage('MINT_EXTENSIONS_UNSUPPORTED',()=>validateMint(info));
  const ata=owner=>getAssociatedTokenAddressSync(m,key(owner),false,program).toBase58();
- const accounts=await checkStage('WALLET_OWNER_INVALID',()=>Object.fromEntries(Object.entries(owners).map(([k,v])=>[k,ata(v)])));
+ const accounts=await checkStage('WALLET_OWNER_INVALID',()=>Object.fromEntries(Object.entries(owners).filter(([k])=>k!=='treasury').map(([k,v])=>[k,ata(v)])));
  async function account(owner){const a=await getAccount(connection,key(ata(owner)),'finalized',program);if(!a.owner.equals(key(owner))||!a.mint.equals(m)||a.isFrozen||a.delegate||a.closeAuthority||getExtensionTypes(a.tlvData).some(x=>x!==ExtensionType.ImmutableOwner))throw Error('Unexpected token account state or extension');return a.amount;}
- async function balances(){validateMint(await getMint(connection,m,'finalized',program));const [principal,rewards,treasury]=await Promise.all(Object.values(owners).map(account));return {principal,rewards,treasury};}
- const cfg={mint,decimals:info.decimals,tokenProgram:program.toBase58(),memoProgram:MEMO};
- function plan(kind,wallet,gross,fee,net,id){
+ async function balances(){validateMint(await getMint(connection,m,'finalized',program));const [principal,rewards]=await Promise.all([owners.principal,owners.rewards].map(account));return {principal,rewards};}
+ const cfg={mint,decimals:info.decimals,tokenProgram:program.toBase58(),memoProgram:MEMO,treasury:owners.treasury};
+ function plan(kind,wallet,gross,feeLamports,id){
  const sourceOwner=kind==='stake'?wallet:kind==='unstake'?owners.principal:owners.rewards;
  if(Object.values(owners).includes(wallet))throw Error('Custody wallet cannot be a user');
  const source=ata(sourceOwner),destination=kind==='stake'||kind==='compound'?accounts.principal:ata(wallet);
- return {authority:sourceOwner,memo:'RIFT-X:'+id,transfers:[{source,destination,sourceOwner,destinationOwner:kind==='stake'||kind==='compound'?owners.principal:wallet,amount:String(net)},{source,destination:accounts.treasury,sourceOwner,destinationOwner:owners.treasury,amount:String(fee)}].filter(x=>BigInt(x.amount)>0n)};
+ return {authority:sourceOwner,feePayer:wallet,memo:'RIFT-X:'+id,transfers:[{source,destination,sourceOwner,destinationOwner:kind==='stake'||kind==='compound'?owners.principal:wallet,amount:String(gross)}],solFee:{source:wallet,destination:owners.treasury,lamports:String(feeLamports)}};
  }
  async function build(plan){
- const latest=await connection.getLatestBlockhash('finalized');const tx=new Transaction({feePayer:key(plan.authority),recentBlockhash:latest.blockhash});
+ const latest=await connection.getLatestBlockhash('finalized');const tx=new Transaction({feePayer:key(plan.feePayer),recentBlockhash:latest.blockhash});
  for(const t of plan.transfers){await account(t.sourceOwner);await account(t.destinationOwner);tx.add(createTransferCheckedInstruction(key(t.source),m,key(t.destination),key(plan.authority),BigInt(t.amount),info.decimals,[],program));}
+ tx.add(SystemProgram.transfer({fromPubkey:key(plan.solFee.source),toPubkey:key(plan.solFee.destination),lamports:BigInt(plan.solFee.lamports)}));
  tx.add(new TransactionInstruction({programId:key(MEMO),keys:[{pubkey:key(plan.authority),isSigner:true,isWritable:false}],data:Buffer.from(plan.memo)}));
- return {wire:tx.serialize({requireAllSignatures:false,verifySignatures:false}).toString('base64'),blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight};
+ const networkFee=(await connection.getFeeForMessage(tx.compileMessage(),'finalized')).value;
+ if(networkFee===null||BigInt(await connection.getBalance(key(plan.feePayer),'finalized'))<BigInt(networkFee)+BigInt(plan.solFee.lamports))throw Error('Insufficient SOL for platform and network fees');
+ return {networkFeeLamports:String(networkFee),wire:tx.serialize({requireAllSignatures:false,verifySignatures:false}).toString('base64'),blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight};
  }
  async function receipt(signature,order){
  if(typeof signature!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature))throw Error('Invalid signature');
  const tx=await connection.getParsedTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
  if(!tx)return false;
- return checkTransferReceipt(tx,{...order,signature},cfg);
+ return checkSolFeeReceipt(tx,{...order,signature},cfg);
  }
  async function recent(){const rows=await Promise.all([accounts.principal,accounts.rewards].map(a=>connection.getSignaturesForAddress(key(a),{limit:50},'finalized')));return [...new Map(rows.flat().map(r=>[r.signature,r])).values()];}
- async function priceMicro(){
- const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+mint,{signal:AbortSignal.timeout(8000)});
+ async function priceMicro(asset=mint){
+ const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+asset,{signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error('Price unavailable');const pairs=await response.json();const liquidity=Number(env.RIFT_MIN_MARKET_LIQUIDITY_USD||25000);
  if(!Number.isFinite(liquidity)||liquidity<25000)throw Error('Invalid liquidity threshold');
- const pair=(Array.isArray(pairs)?pairs:[]).filter(p=>p.baseToken?.address===mint&&Number(p.liquidity?.usd)>=liquidity&&Number(p.priceUsd)>0).sort((a,b)=>b.liquidity.usd-a.liquidity.usd)[0];
+ const pair=(Array.isArray(pairs)?pairs:[]).filter(p=>p.baseToken?.address===asset&&Number(p.liquidity?.usd)>=liquidity&&Number(p.priceUsd)>0).sort((a,b)=>b.liquidity.usd-a.liquidity.usd)[0];
  if(!pair)throw Error('No sufficiently liquid market');const price=Math.floor(Number(pair.priceUsd)*1000000);if(!Number.isSafeInteger(price)||price<=0)throw Error('Price precision unavailable');return BigInt(price);
  }
  // Validate each required associated token account independently at startup.
- for(const [role,owner] of Object.entries(owners)){
+ for(const [role,owner] of Object.entries(owners).filter(([role])=>role!=='treasury')){
   const prefix=role.toUpperCase();
   try{await account(owner);}catch(cause){const code=cause?.name==='TokenAccountNotFoundError'?prefix+'_ATA_MISSING':prefix+'_ATA_CHECK_FAILED';throw Object.assign(Error(code,{cause}),{code});}
  }
- return {...cfg,owners,accounts,balances,plan,build,receipt,recent,priceMicro};
+ async function acceptUserSignature(wire,plan){
+  if(typeof wire!=='string'||wire.length>2000)throw Error('Invalid signed transaction');
+  const original=Transaction.from(Buffer.from(plan.wire,'base64')),signed=Transaction.from(Buffer.from(wire,'base64'));
+  if(!signed.serializeMessage().equals(original.serializeMessage())||!signed.verifySignatures(false)||signed.signatures.length!==2||!signed.signatures.find(x=>x.publicKey.toBase58()===plan.feePayer)?.signature||signed.signatures.find(x=>x.publicKey.toBase58()===plan.authority)?.signature)throw Error('Invalid user signature or modified transaction');
+  if(await connection.getBlockHeight('finalized')>plan.lastValidBlockHeight)throw Error('Quote expired');
+  return signed.serialize({requireAllSignatures:false,verifySignatures:true}).toString('base64');
+ }
+ return {...cfg,owners,accounts,balances,plan,build,receipt,recent,priceMicro,acceptUserSignature};
 }
