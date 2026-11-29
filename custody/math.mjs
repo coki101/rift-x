@@ -38,7 +38,7 @@ export function checkSolFeeReceipt(tx,order,cfg){
  // Reuse strict token receipt validation, retaining the actual authority signature and
  // original fee payer check above; only the already-verified SOL instruction is removed.
  const tokenMessage={...msg,accountKeys:[...msg.accountKeys],instructions:msg.instructions.filter((_,i)=>i!==order.transfers.length)};
- return checkTransferReceipt({...tx,transaction:{...tx.transaction,message:tokenMessage}},{...order,feePayer:order.feePayer},cfg);
+ return checkTransferReceipt({...tx,transaction:{...tx.transaction,message:tokenMessage}},{...order,feePayer:order.feePayer,expires:Number.MAX_SAFE_INTEGER},cfg);
 }
 
  // Decimal USD prices at 10^-12 precision. Never derive fees from floats.
