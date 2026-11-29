@@ -1,7 +1,7 @@
 import {CONFIG,stakingConfigured} from './runtime-config.mjs';
 import {handleVerifier} from './RIFT-X-callout-verifier/src/server.mjs';
 import http from 'node:http';
-import {custodyEnabled,custodyReady,initializeCustody,handleCustody} from './custody/service.mjs';
+import {custodyEnabled,custodyReady,custodyDiagnostic,initializeCustody,handleCustody} from './custody/service.mjs';
 import {enabled as offchainEnabled,testMode,monitorOnly,offchainReady,initializeOffchain,handleOffchain} from './engines/service.mjs';
 import {readFile,stat} from 'node:fs/promises';
 import path from 'node:path';
@@ -30,9 +30,9 @@ const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://localhost');
  if(u.pathname==='/config.js'){
    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
-   return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady()})+');');
+   return res.end('export const CONFIG = Object.freeze('+JSON.stringify({...CONFIG,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),custodyDiagnostic:custodyDiagnostic(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady()})+');');
  }
- if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady(),calloutVerifierInstalled:true});
+ if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),custodyDiagnostic:custodyDiagnostic(),offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady(),calloutVerifierInstalled:true});
  if(u.pathname==='/api/staking'){
    if(offchainEnabled||custodyEnabled)return json(res,503,{error:'On-chain operations disabled in off-chain mode'});
    if(!CONFIG.stakingProgram||!CONFIG.stakingAdmin||!CONFIG.mint)return json(res,503,{error:'Rift Vault staking is awaiting activation'});
