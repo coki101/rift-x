@@ -46,7 +46,7 @@ async function state(wallet){const row=(await pool.query('SELECT * FROM '+pos+' 
 async function newOrder(wallet,d){
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d.id||''))throw Error('Request ID required');
  const n=quoteUnits(d.amount,chain.decimals),s={gross:n,fee:0n,net:n},kind=d.kind;if(!['stake','claim','unstake','compound'].includes(kind))throw Error('Unknown action');
- const [price,solPrice]=await Promise.all([chain.priceMicro(),chain.priceMicro('So11111111111111111111111111111111111111112')]);
+ const [price,solPrice]=await Promise.all([chain.pricePico(),chain.pricePico('So11111111111111111111111111111111111111112')]);
  const feeLamports=solFeeLamports(n,price,solPrice,chain.decimals);
  return transaction(async(db,c)=>{
  const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:existing.status==='QUOTED'?existing.details.wire:undefined,authority:existing.details.authority,solFee:existing.details.solFee,transfers:existing.details.transfers,tokenProgram:chain.tokenProgram,mint:chain.mint,decimals:chain.decimals,expires:existing.details.expires,feeCurrency:'SOL',feeLamports:existing.details.solFee?.lamports,networkFeeLamports:existing.details.networkFeeLamports,gross:displayUnits(existing.gross,chain.decimals),net:displayUnits(existing.net,chain.decimals)};}
@@ -54,11 +54,11 @@ async function newOrder(wallet,d){
  const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
  const plan=chain.plan(kind,wallet,n,feeLamports,d.id);
- let detail={...plan,created:t,expires:t+120000,priceMicro:String(price),solPriceMicro:String(solPrice),feeCurrency:'SOL'},status='QUOTED';
+ let detail={...plan,created:t,expires:t+120000,pricePico:String(price),solPricePico:String(solPrice),feeCurrency:'SOL'},status='QUOTED';
  const active=await db.query("SELECT 1 FROM "+orders+" WHERE wallet=$1 AND ((status='QUOTED' AND (details->>'expires')::bigint>$2) OR (kind<>'stake' AND status IN ('REQUESTED','PREPARED','REVIEW')))",[wallet,t]);if(active.rowCount)throw Error('Existing active order');
  if(kind==='stake'){
  if(t>=end-120000)throw Error('Staking period closed');
- assertMinimum(n,price,chain.decimals);
+ assertMinimum(n,price,chain.decimals,1000000000000n);
 
  if(BigInt(report.rewardsAvailable)-BigInt(report.rewardsRequired)<maximumReward(s.net,end-t)+1n)throw Error('Rewards reserve unavailable');
 
@@ -96,15 +96,31 @@ async function submitPayout(wallet,d){
   if(!o||o.wallet!==wallet||o.kind==='stake')throw Error('Payout unavailable');
   if(['REQUESTED','PREPARED','FINALIZED'].includes(o.status))return {id:o.id,status:o.status};
   if(o.status!=='QUOTED'||now()>o.details.expires)throw Error('Quote expired');
-  const wire=await chain.acceptUserSignature(d.wire,o.details);
+  const signed=await chain.acceptUserSignature(d.wire,o.details);
   const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
   const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
   const p=requestChange(account(row),o.kind,BigInt(o.gross),t,end);
   if(o.kind==='compound'&&BigInt(report.rewardsAvailable)-BigInt(report.rewardsRequired)<maximumReward(BigInt(o.net),end-t)+1n)throw Error('Compound reserve unavailable');
   await save(db,wallet,p);
-  await db.query("UPDATE "+orders+" SET status='REQUESTED',details=$2 WHERE id=$1",[o.id,JSON.stringify({...o.details,wire})]);
+  await db.query("UPDATE "+orders+" SET status='REQUESTED',details=$2 WHERE id=$1",[o.id,JSON.stringify({...o.details,wire:signed.wire,userSignature:signed.signature,submittedSignature:signed.signature})]);
   await event(db,'USER_SOL_FEE_AUTHORIZED',o.id);
   return {id:o.id,status:'REQUESTED',expires:o.details.expires};
+ });
+}
+async function cancelExpiredPayout(id,wallet=null){
+ return transaction(async(db,c)=>{
+  const o=(await db.query('SELECT * FROM '+orders+' WHERE id=$1 FOR UPDATE',[id])).rows[0];
+  if(!o||o.kind==='stake'||wallet&&wallet!==o.wallet)throw Error('Payout unavailable');
+  if(o.status==='CANCELLED'||o.status==='FINALIZED')return {id,status:o.status};
+  if(!['REQUESTED','PREPARED','REVIEW'].includes(o.status))throw Error('Payout not reserved');
+  const proof=await chain.expiredPayout(o.details);
+  if(!['EXPIRED','FAILED'].includes(proof))return {id,status:o.status,recovery:proof};
+  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[o.wallet])).rows[0],p=settleTime(account(row),now(),end);
+  if(o.kind==='unstake')p.principal+=BigInt(o.gross);else p.claim+=BigInt(o.gross);
+  await save(db,o.wallet,p);
+  await db.query("UPDATE "+orders+" SET status='CANCELLED' WHERE id=$1",[id]);await event(db,'EXPIRED_PAYOUT_RESTORED',id,{proof});
+  try{await reconcile(db);}catch{await pause(db,'Reconciliation unavailable after payout recovery');}
+  return {id,status:'CANCELLED',recovery:proof};
  });
 }
 async function prepare(id){return transaction(async(db,c)=>{
@@ -121,6 +137,8 @@ async function prepare(id){return transaction(async(db,c)=>{
 async function cycle(){if(busy||!ready)return;busy=true;try{
  const receipts=await chain.recent();const pending=(await pool.query("SELECT id,details->>'submittedSignature' AS submitted_signature FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
  for(const o of pending){const matches=receipts.filter(r=>!r.err&&String(r.memo||'').includes('RIFT-X:'+o.id));const signatures=new Set(matches.map(r=>r.signature));if(o.submitted_signature)signatures.add(o.submitted_signature);for(const signature of signatures){try{const result=await finalize(o.id,signature,null);if(result.status==='FINALIZED')break;}catch{console.warn('Transfer needs manual review:',o.id);}}}
+ const expired=(await pool.query("SELECT id FROM "+orders+" WHERE kind<>'stake' AND status IN ('REQUESTED','PREPARED') AND (details->>'expires')::bigint<$1 AND (details->>'created')::bigint>$2 LIMIT 20",[now(),now()-900000])).rows;
+ for(const row of expired){try{await cancelExpiredPayout(row.id);}catch{console.warn('Payout recovery needs review:',row.id);}}
  await transaction(async db=>{await reconcile(db);});
  }catch{try{await transaction(db=>pause(db,'Automatic verification or reconciliation unavailable'));}catch{}console.warn('Custody worker unavailable');}finally{busy=false;}}
 export function custodyReady(){return custodyEnabled&&ready;}
@@ -172,6 +190,7 @@ export async function handleCustody(req,res){
  if(route==='admin/pause')return send(res,200,await transaction(async db=>{await pause(db,'Operator emergency pause');await event(db,'PAUSE',null);return {paused:true};}));
  if(route==='admin/reconcile')return send(res,200,await transaction(db=>reconcile(db)));
  if(route==='admin/resume')return send(res,200,await transaction(async db=>{if(process.env.RIFT_REAL_FUNDS!=='yes')throw Error('Real funds flag disabled');const r=await reconcile(db);if(!r.ok)return {paused:true,...r};await db.query("UPDATE "+ctl+" SET paused=false,reason='Operator authorized' WHERE id=1");await event(db,'RESUME',null);return {paused:false,...r};}));
+ if(route==='admin/cancel-expired')return send(res,200,await cancelExpiredPayout(d.id));
  if(route==='admin/prepare')return send(res,200,await prepare(d.id));
  if(route==='admin/finalize')return send(res,200,await finalize(d.id,d.signature,null));
  return send(res,404,{error:'Unknown operator route'});
@@ -188,6 +207,7 @@ export async function handleCustody(req,res){
  const wallet=session.wallet;
  if(req.method==='GET'&&route==='position')return send(res,200,await state(wallet));
  if(req.method==='POST'&&route==='order'){const r=await newOrder(wallet,await body(req));return send(res,r.error?409:200,r);}
+ if(req.method==='POST'&&route==='recover-payout')return send(res,200,await cancelExpiredPayout((await body(req)).id,wallet));
  if(req.method==='POST'&&route==='payout-signature'){const r=await submitPayout(wallet,await body(req));return send(res,r.error?409:200,r);}
  if(req.method==='POST'&&route==='receipt'){const d=await body(req);return send(res,200,await finalize(d.id,d.signature,wallet));}
  return send(res,404,{error:'Unknown endpoint'});
