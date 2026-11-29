@@ -39,7 +39,7 @@ async function newOrder(wallet,d){
  const n=quoteUnits(d.amount,chain.decimals),s=split(n),kind=d.kind;if(!['stake','claim','unstake','compound'].includes(kind))throw Error('Unknown action');
  const price=kind==='stake'?await chain.priceMicro():null;
  return transaction(async(db,c)=>{
- const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:kind==='stake'&&existing.status==='QUOTED'?existing.details.wire:undefined};}
+ const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:kind==='stake'&&existing.status==='QUOTED'?existing.details.wire:undefined,gross:displayUnits(existing.gross,chain.decimals),fee:displayUnits(existing.fee,chain.decimals),net:displayUnits(existing.net,chain.decimals)};}
  requireOpen(c);
  const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
