@@ -8,3 +8,13 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22.16.0
+      - key: RIFT_MONITOR_ONLY
+        value: "yes"
+      - key: RIFT_OFFCHAIN_TEST
+        value: "no"
+      - key: RIFT_REAL_FUNDS
+        value: "no"
+      - key: DATABASE_URL
+        sync: false
+      - key: RIFT_CUSTODY_ENABLED
+        value: "no"

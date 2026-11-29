@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fee,boost,units,fmt,accrue,apply} from '../engines/math.mjs';
+const base={balance:12500000000n,principal:0n,claim:0n,remainder:0n,last:0,multiplier:1};
+const end=6*86400000,price=25000n;
+const p=apply(base,'stake',units('1000'),0,end,price).position;
+test('integer token amounts and commission',()=>{assert.equal(fmt(units('1.23')),'1.230000');assert.equal(fee(units('1000')),units('10'));assert.equal(p.principal,units('990'));assert.throws(()=>units('1e3'));});
+test('APR steps and cap',()=>{assert.equal(boost(0n,10),1);assert.equal(boost(2000n,10),2);assert.equal(boost(3000n,10),3);assert.equal(boost(999999n,10),10);});
+test('minimum and unlock',()=>{assert.throws(()=>apply(base,'stake',units('10'),0,end,price));assert.throws(()=>apply(p,'unstake',1n,1,end,price));assert.equal(apply(p,'unstake',p.principal,end,end,price).position.principal,0n);assert.throws(()=>apply(base,'stake',units('1000'),end,end,price));});
+test('accrual precision and no rewards after deadline',()=>{const q=accrue(p,end,end);assert.equal(q.claim,4882191n);assert.equal(accrue(accrue(p,1234567,end),end,end).claim,q.claim);assert.equal(accrue(q,end+1,end).claim,q.claim);});
+test('claim and boost without retrospective accrual',()=>{const q=accrue(p,end/2,end);const r=accrue({...q,multiplier:3},end,end);assert.ok(r.claim>accrue(p,end,end).claim);assert.equal(apply(r,'claim',r.claim,end,end,price).position.claim,0n);assert.throws(()=>apply(q,'claim',q.claim+1n,end/2,end,price));});
