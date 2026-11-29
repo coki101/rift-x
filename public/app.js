@@ -167,7 +167,7 @@ async function custodyTrade(kind){
  modal(kind.toUpperCase()+' REVIEW',box);
  }catch(e){modal('RIFT VAULT',e.message);}
 }
-async function custodyHistory(){try{await ensureCustody();await refreshPosition();const box=document.createElement('div');for(const o of state.position?.orders||[]){const p=document.createElement('p');p.textContent=o.kind.toUpperCase()+' · '+o.gross+' RIFTX · '+o.status+' · '+o.id+(o.signature?' · '+o.signature:'');box.append(p);}if(!box.children.length)box.textContent='No orders yet.';modal('VAULT HISTORY',box);}catch(e){modal('VAULT HISTORY',e.message);}}
+async function custodyHistory(){try{await ensureCustody();await refreshPosition();const box=document.createElement('div');for(const o of state.position?.orders||[]){const p=document.createElement('p');p.textContent=o.kind.toUpperCase()+' · '+o.gross+' RIFTX · '+o.status+' · '+o.id+(o.signature?' · Finalized '+o.signature:o.submitted_signature?' · Submitted '+o.submitted_signature:'');box.append(p);}if(!box.children.length)box.textContent='No orders yet.';modal('VAULT HISTORY',box);}catch(e){modal('VAULT HISTORY',e.message);}}
 async function ensureOffchain(){
  const wallet=state.wallet;if(!wallet||state.preview)throw Error('Connect Phantom and exit preview');
  if(!C.offchainReady)throw Error('Off-chain database unavailable');
