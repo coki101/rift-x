@@ -1,12 +1,12 @@
 import {custodyLogin,hasCustody,custodyPosition,custodyOrder,custodyReceipt,signDeposit,signPayout,custodyPayoutSignature,custodyStakeSignature,recoverCustodyPayout,clearCustody} from './custody-client.js';
-import {loginOffchain,hasOffchainSession,offchainPosition,offchainOperation,clearOffchainSession} from './offchain-client.js';
+import {loginOffchain,hasOffchainSession,offchainPosition,offchainOperation,calloutVolume,clearOffchainSession} from './offchain-client.js';
 import {verifyCallouts} from '/callout-client.js';
 import {createVaultReview,decimalUnits} from './vault-review.js';
 import {CONFIG as C} from './config.js';
 import {multiplier,countdown,quote,isAddress,volumeBoost} from './logic.mjs';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:d}):'—';
-const state={wallet:'',price:null,balance:null,earnings:null,preview:new URLSearchParams(location.search).get('preview')==='1',history:[]};
+const state={wallet:'',price:null,balance:null,earnings:null,volumeReview:null,preview:new URLSearchParams(location.search).get('preview')==='1',history:[]};
 const sample={price:.0248,balance:12500,earnings:20,total:42768930,staked:25000,claim:936};
 const characters=[['nova','NOVA','Rebel Commander','The strategist who unites the Rift Resistance.'],['axel','AXEL','Dimensional Explorer','A fearless explorer across collapsing realities.'],['nexus','NEXUS','The Collapse Entity','The cosmic force behind the end of reality.']];
 const timeline=[['signal','THE SIGNAL','A transmission is received from beyond reality.'],['fracture','THE FRACTURE','The Dimensional Core begins to collapse.'],['resistance','THE RESISTANCE','The Rift Resistance is formed.'],['awakening','THE AWAKENING','A new reality awakens. DEC 05, 2026']];
@@ -60,9 +60,10 @@ function practiceTrade(kind){
 }
 function render(){const practice=practiceAccount(),local=practiceMode();const p=state.preview?sample.price:C.offchainTest?0.025:(state.price||(local?sample.price:null)),b=state.preview?sample.balance:C.offchainTest?(state.position?Number(state.position.balance):null):(local?practice.balance:state.balance),e=state.preview?sample.earnings:(state.earnings??state.position?.publishedEarnings??null),m=state.preview?multiplier(e,C.boostStepUSD,C.maxMultiplier):(local?multiplier(practice.volume):state.position?.multiplier??1),apr=m*C.baseAPR;
 showStat('price',p!==null?(C.offchainTest&&!state.preview?'TEST $':'$')+fmt(p,10):'—');showStat('balance',b!==null?fmt(b)+' $RIFTX':'—');showStat('earnings',e!==null?'$'+fmt(e):'—');showStat('multiplier',C.offchainMonitor&&!C.custodyEnabled&&!state.preview?('—'):'x'+m);showStat('apr',C.offchainMonitor&&!C.custodyEnabled&&!state.preview?('—'):apr+'%');for(const k of ['total','staked','claim'])showStat(k,state.preview?fmt(sample[k])+' $RIFTX':local?fmt(k==='total'?practice.staked:practice[k],8)+' $RIFTX':state.position?.[k]!=null?state.position[k]+' $RIFTX':'—');
-// Earnings and payout attribution are not trading-volume verification.
-$('#boost-progress').textContent=tokenPending()?'Awaiting token launch':!state.wallet?'Connect your wallet':'Trading volume not yet verified';
-$('#next-boost').textContent='Live boosts not enabled';
+// Manual volume reviews are separate from Pump.fun payout receipts and actual APR.
+const volumeReview=state.preview?null:state.volumeReview,reviewed=volumeReview?.reviewed;
+$('#boost-progress').textContent=tokenPending()?'Awaiting token launch':!state.wallet?'Connect your wallet':reviewed?'$'+reviewed.volumeUSD+' · Operator-reviewed':volumeReview?.status==='PENDING'?'$'+volumeReview.reportedUSD+' · Pending review':volumeReview?.status==='REJECTED'?'Review rejected':'Trading volume not yet verified';
+$('#next-boost').textContent=reviewed?'Model: ×'+reviewed.multiplier+' · '+reviewed.potentialAPR+'% potential APR':'Live boosts not enabled';
 $('#progress-fill').style.width='0%';
 const q=quote($('#amount').value,p,apr,C.custodyEnabled&&!state.preview&&!local?0:C.feeBps,C.minimumUSDT);$('#equivalent').textContent=q?'≈ $'+fmt(q.value):'—';$('#estimate').textContent=q?'≈ '+fmt(q.annual)+' $RIFTX':'—';$('#minimum').textContent=p?fmt(C.minimumUSDT/p,8)+' $RIFTX':'—';
 for(const id of ['stake','claim','unstake'])$('#'+id).disabled=false;
@@ -258,25 +259,48 @@ async function offchainTrade(kind){
  modal(kind.toUpperCase()+' TEST REVIEW',box);
  }catch(e){modal('OFF-CHAIN TEST',e.message);}
 }
+function volumeReviewModal(wallet,current){
+ const box=document.createElement('div');box.className='callout-review-form';
+ const intro=document.createElement('p');intro.textContent='Submit the Pump.fun link for your own RIFTX callout and its cumulative attributed trading volume. The operator must independently check ownership, token and amount. A reported value is not a verified reward.';
+ const form=document.createElement('form');
+ const linkLabel=document.createElement('label');linkLabel.textContent='Your RIFTX callout link';
+ const link=document.createElement('input');link.type='url';link.required=true;link.placeholder='https://pump.fun/callouts/…';link.maxLength=300;link.value=current?.link||'';
+ linkLabel.append(link);
+ const amountLabel=document.createElement('label');amountLabel.textContent='Cumulative callout volume (USD)';
+ const amount=document.createElement('input');amount.type='text';amount.inputMode='decimal';amount.required=true;amount.placeholder='46.00';amount.maxLength=23;amount.value=current?.reportedUSD||'';
+ amountLabel.append(amount);
+ const info=document.createElement('p');info.setAttribute('role','status');
+ const button=document.createElement('button');button.type='submit';button.className='btn purple full';button.textContent='SUBMIT FOR REVIEW';
+ const status=current?.status||'NOT_SUBMITTED';
+ info.textContent=status==='REVIEWED'?'Operator-reviewed: $'+current.reviewed.volumeUSD+' · ×'+current.reviewed.multiplier+' · '+current.reviewed.potentialAPR+'% modeled APR. Financial APR unchanged.':status==='PENDING'?'Pending operator review. Do not resubmit unless your volume changes.':status==='REJECTED'?'Review rejected: '+(current.note||'Check the evidence.'):'No volume review submitted.';
+ form.append(linkLabel,amountLabel,button);box.append(intro,info,form);
+ form.onsubmit=async e=>{e.preventDefault();if(wallet!==state.wallet||state.preview)return;button.disabled=true;
+ try{const raw=amount.value.trim().replace(',','.');if(!/^\d{1,20}(?:\.\d{1,2})?$/.test(raw))throw Error('Enter USD volume with up to two decimals.');
+ const r=await calloutVolume(wallet,{link:link.value.trim(),volumeUSD:raw});
+ if(wallet!==state.wallet||state.preview)return;state.volumeReview=r;render();
+ info.textContent='Submitted: $'+r.reportedUSD+' · Pending operator review. No financial boost has been activated.';button.textContent='SUBMITTED';
+ }catch(e){if(wallet===state.wallet){info.textContent=e.message;button.disabled=false;}}};
+ modal('RIFT POWER · VOLUME REVIEW',box);
+}
 $('#verify-callouts').onclick=async()=>{
-  if(tokenPending())return modal('RIFT POWER — COMING SOON','Callout verification will become available after the official RIFTX token launch.');
-  const wallet=state.wallet,button=$('#verify-callouts'),output=$('#verification-result');
-  if(!wallet||state.preview)return modal('VERIFY CALLOUT','Connect Phantom and exit design preview to check callout status. Trading volume verification is not enabled.');
-  button.disabled=true;output.textContent='Waiting for wallet signature…';
-  if(C.custodyEnabled){try{if(!C.offchainMonitor)throw Error('Callout monitor unavailable');if(!hasOffchainSession(wallet))await loginOffchain(provider());const p=await offchainPosition(wallet);if(wallet===state.wallet){state.earnings=p.publishedEarnings;output.textContent=(p.scanStatus||'NOT_SCANNED').replaceAll('_',' ')+' · Trading volume not verified. Boosts not applied to real staking.';render();}}catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}return;}
-  if(offchainActive()){try{await ensureOffchain();await refreshPosition();if(wallet===state.wallet)output.textContent=(state.position?.scanStatus||'NOT_SCANNED').replaceAll('_',' ')+' · '+(state.position?.publishedEarnings==null?'Token attribution pending':fmt(state.position.publishedEarnings)+' USDC payout verified · Not trading volume');}catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}return;}
-  try{
-    const result=await verifyCallouts(provider(),'');
-    if(wallet!==state.wallet||state.preview)return;
-    state.earnings=result.status==='ATTRIBUTED'?Number(result.verifiedUSDC):null;
-    output.textContent=result.calloutStatus.replaceAll('_',' ')+' · '+(state.earnings===null?'Payout attribution unavailable':result.verifiedUSDC+' USDC payout verified. Trading volume remains unverified.');
-    render();
-  }catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}
+ if(tokenPending())return modal('RIFT POWER','Awaiting official token launch.');
+ const wallet=state.wallet,button=$('#verify-callouts'),output=$('#verification-result');
+ if(!wallet||state.preview)return modal('VERIFY CALLOUT','Connect Phantom and exit design preview to review your callout volume.');
+ button.disabled=true;output.textContent='Checking read-only volume service…';
+ try{
+ if(!C.offchainMonitor)throw Error('Volume review service is disabled. Contact the operator.');
+ if(!hasOffchainSession(wallet))await loginOffchain(provider());
+ const r=await calloutVolume(wallet);
+ if(wallet!==state.wallet||state.preview)return;
+ state.volumeReview=r;render();
+ output.textContent=r.status==='REVIEWED'?'Operator-reviewed volume · Financial boosts not active':r.status==='PENDING'?'Volume submitted · Awaiting review':'Submit your callout for manual verification.';
+ volumeReviewModal(wallet,r);
+ }catch(e){if(wallet===state.wallet)output.textContent=e.message;}finally{button.disabled=false;}
 };
 if(C.custodyEnabled||tokenPending()){const b=document.createElement('button');b.className='btn purple full';b.textContent='COMPOUND REWARDS';b.onclick=()=>custodyTrade('compound');$('#stake-status').before(b);const h=document.createElement('button');h.className='btn muted full';h.textContent='VAULT HISTORY';h.onclick=custodyHistory;$('#stake-status').before(h);}
 $('#stake').onclick=()=>transaction('stake');$('#claim').onclick=()=>transaction('claim');$('#unstake').onclick=()=>transaction('unstake');
 const provider=()=>window.phantom?.solana??(window.solana?.isPhantom?window.solana:null);
-function walletUpdate(address){if(state.wallet!==(address||'')&&$('#modal').classList.contains('premium-vault')&&$('#modal').open)$('#modal').close();clearCustody();clearOffchainSession();state.wallet=address||'';state.position=null;state.earnings=null;$('#verification-result').textContent='';refreshPosition();state.balance=null;$('#wallet').textContent=state.wallet?state.wallet.slice(0,4)+'…'+state.wallet.slice(-4):'Connect Wallet';$('#wallet-copy').textContent=state.wallet?'My Wallet: '+state.wallet.slice(0,4)+'…'+state.wallet.slice(-4)+' ▣':'My Wallet: Not connected ▣';render();refreshBalance();}
+function walletUpdate(address){if(state.wallet!==(address||'')&&$('#modal').classList.contains('premium-vault')&&$('#modal').open)$('#modal').close();clearCustody();clearOffchainSession();state.wallet=address||'';state.position=null;state.earnings=null;state.volumeReview=null;$('#verification-result').textContent='';refreshPosition();state.balance=null;$('#wallet').textContent=state.wallet?state.wallet.slice(0,4)+'…'+state.wallet.slice(-4):'Connect Wallet';$('#wallet-copy').textContent=state.wallet?'My Wallet: '+state.wallet.slice(0,4)+'…'+state.wallet.slice(-4)+' ▣':'My Wallet: Not connected ▣';render();refreshBalance();}
 $('#wallet').onclick=async()=>{const w=provider();if(!w)return modal('CONNECT PHANTOM','Install Phantom from its official website or open RIFT X in Phantom’s browser. No seed phrase is ever requested.');try{if(state.wallet){await w.disconnect();walletUpdate('');}else{const r=await w.connect();walletUpdate(r.publicKey.toString());toast('Wallet connected');}}catch(e){toast('Wallet connection cancelled or unavailable.');}};
 const w=provider();if(w?.on){w.on('accountChanged',key=>walletUpdate(key?.toString()||''));w.on('disconnect',()=>walletUpdate(''));w.connect({onlyIfTrusted:true}).then(r=>walletUpdate(r.publicKey.toString())).catch(()=>{});}
 async function copy(v){if(!v)return toast('Not configured yet.');try{await navigator.clipboard.writeText(v);toast('Copied to clipboard');}catch{modal('COPY ADDRESS',v);}}
