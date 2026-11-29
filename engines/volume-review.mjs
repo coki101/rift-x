@@ -28,9 +28,9 @@ export async function submitVolume(db,mint,wallet,data){
  const link=calloutLink(data.link,mint),cents=volumeCents(data.volumeUSD);
  // One cumulative wallet/mint snapshot, not an additive deposit. A later
  // submission invalidates the displayed review until the operator rechecks it.
- const r=await db.query(`INSERT INTO ${table}(mint,wallet,callout_id,link,reported_cents) VALUES($1,$2,$3,$4,$5)
- ON CONFLICT(mint,wallet) DO UPDATE SET callout_id=EXCLUDED.callout_id,link=EXCLUDED.link,reported_cents=EXCLUDED.reported_cents,status='PENDING',reviewed_cents=NULL,reviewed_at=NULL,note='',revision=${table}.revision+1,updated_at=now()
- WHERE ${table}.updated_at<now()-interval '30 seconds' RETURNING revision`,[mint,wallet,link.id,link.url,String(cents)]);
+ const r=await db.query(`INSERT INTO ${table} AS existing(mint,wallet,callout_id,link,reported_cents) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT(mint,wallet) DO UPDATE SET callout_id=EXCLUDED.callout_id,link=EXCLUDED.link,reported_cents=EXCLUDED.reported_cents,status='PENDING',reviewed_cents=NULL,reviewed_at=NULL,note='',revision=existing.revision+1,updated_at=now()
+ WHERE existing.updated_at<now()-interval '30 seconds' RETURNING revision`,[mint,wallet,link.id,link.url,String(cents)]);
  if(!r.rowCount)throw Error('WAIT_BEFORE_RESUBMITTING');
  return volumeStatus(db,mint,wallet);
 }
