@@ -139,7 +139,11 @@ async function transaction(kind){
 }
 async function ensureCustody(){
  const wallet=state.wallet;if(!wallet||state.preview)throw Error('Connect Phantom and exit preview');
- if(!C.custodyReady)throw Error('Custody initialization failed. The operator must check DATABASE_URL, the Solana token accounts and server logs. Do not send funds.');
+ if(!C.custodyReady){
+  const code=C.custodyDiagnostic?.code||'UNKNOWN';
+  const hints={DB_REQUIRED:'PostgreSQL connection is not configured.',DB_CONNECTION_FAILED:'PostgreSQL connection failed.',DB_SCHEMA_FAILED:'PostgreSQL schema initialization failed.',DB_WALLET_MISMATCH:'The stored custody configuration differs from the current wallet configuration.',WALLET_CONFIG_INVALID:'Wallet addresses are missing, invalid or conflict with environment variables.',RPC_UNAVAILABLE:'Solana RPC is unavailable.',RPC_CONFIG_INVALID:'Solana RPC configuration is invalid.',RPC_WRONG_NETWORK:'Solana RPC is not connected to mainnet.',MINT_NOT_FOUND:'The configured token mint was not found on Solana.',MINT_EXTENSIONS_UNSUPPORTED:'The configured token has unsupported extensions or authorities.',PRINCIPAL_ATA_MISSING:'Principal wallet has no associated RIFTX token account.',REWARDS_ATA_MISSING:'Rewards wallet has no associated RIFTX token account.',TREASURY_ATA_MISSING:'Treasury wallet has no associated RIFTX token account.',MODE_CONFLICT:'Test and custody settings conflict.'};
+  throw Error('Vault unavailable ['+code+']. '+(hints[code]||'The operator must review the server logs.')+' Do not send funds.');
+ }
  if(!hasCustody(wallet)){const p=await custodyLogin(provider());if(wallet!==state.wallet)throw Error('Wallet changed');state.position=p;render();}
  return wallet;
 }
