@@ -1,4 +1,4 @@
-import {custodyLogin,hasCustody,custodyPosition,custodyOrder,custodyReceipt,signDeposit,clearCustody} from './custody-client.js';
+import {custodyLogin,hasCustody,custodyPosition,custodyOrder,custodyReceipt,signDeposit,signPayout,custodyPayoutSignature,clearCustody} from './custody-client.js';
 import {loginOffchain,hasOffchainSession,offchainPosition,offchainOperation,clearOffchainSession} from './offchain-client.js';
 import {verifyCallouts} from '/callout-client.js';
 import {CONFIG as C} from './config.js';
@@ -63,7 +63,7 @@ const volume=state.preview?sample.earnings:local?practice.volume:e??0,model=C.of
 $('#boost-progress').textContent=tokenPending()&&!state.preview&&!local?'Awaiting token launch':!state.preview&&!local&&e===null?'Attribution pending':'$'+fmt(volume)+' / $'+fmt(target);
 $('#next-boost').textContent=tokenPending()&&!state.preview&&!local?'Boosts available after launch':C.offchainMonitor&&!C.custodyEnabled&&!state.preview?'Eligibility only · staking not active':('Next: ×'+fmt(model+1)+' ('+fmt((model+1)*C.baseAPR)+'%)');
 $('#progress-fill').style.width=Math.min(100,volume/target*100)+'%';
-const q=quote($('#amount').value,p,apr,C.feeBps,C.minimumUSDT);$('#equivalent').textContent=q?'≈ $'+fmt(q.value):'—';$('#estimate').textContent=q?'≈ '+fmt(q.annual)+' $RIFTX':'—';$('#minimum').textContent=p?fmt(C.minimumUSDT/p,8)+' $RIFTX':'—';
+const q=quote($('#amount').value,p,apr,C.custodyEnabled&&!state.preview&&!local?0:C.feeBps,C.minimumUSDT);$('#equivalent').textContent=q?'≈ $'+fmt(q.value):'—';$('#estimate').textContent=q?'≈ '+fmt(q.annual)+' $RIFTX':'—';$('#minimum').textContent=p?fmt(C.minimumUSDT/p,8)+' $RIFTX':'—';
 for(const id of ['stake','claim','unstake'])$('#'+id).disabled=false;
 $('#stake-status').textContent=tokenPending()&&!state.preview&&!local?'AWAITING TOKEN LAUNCH · Staking opens after the official RIFTX mint and custody checks.':state.preview?'Illustrative preview — transactions disabled.':C.custodyEnabled?(C.custodyReady?(state.position?.paused===false?'CENTRALIZED CUSTODY · Withdrawals require operator approval. Base APR only.':'CUSTODY VAULT · Sign in to check status. No deposits while paused.'):'CUSTODY NOT CONFIGURED · Do not send funds.'):C.offchainTest?(C.offchainReady?'OFF-CHAIN TEST · Fictitious RIFTX only · No real funds or transfers.':'OFF-CHAIN TEST · Database unavailable.'):C.offchainMonitor?(C.offchainReady?'LIVE CALLOUT MONITOR · Staking deposits and withdrawals are not available.':'Monitoring temporarily unavailable · Staking closed.'):C.stakingConfigured?'Review amounts and fees before signing in Phantom.':local?'Practice balance · Local operations only.':'Staking unavailable · No deposits accepted.';
 $('#chart-value').textContent=p?'$'+fmt(p,10):'—';drawChart();}
@@ -157,24 +157,34 @@ async function custodyTrade(kind){
  const amount=kind==='stake'?$('#amount').value:state.position[kind==='unstake'?'staked':'claim'];
  if(!amount||Number(amount)<=0)return modal('AMOUNT REQUIRED','No available amount.');
  const box=document.createElement('div'),p=document.createElement('p'),button=document.createElement('button');
- const n=Number(amount);p.textContent='CENTRALIZED CUSTODY · Gross '+fmt(n,9)+' RIFTX · Estimated 1% fee '+fmt(n*.01,9)+' · Net '+fmt(n*.99,9)+'. Capital locked until Dec 5, 19:00 UTC. Claims, compound and withdrawals require operator approval. Rewards reserve is separate. Base APR 30%; callout boosts not activated.';
- button.className='btn gold';button.textContent=kind==='stake'?'Prepare deposit':'Request '+kind;box.append(p,button);
- const id=crypto.randomUUID();let submitted=null,attempted=false;
+ p.textContent='CENTRALIZED CUSTODY · '+amount+' RIFTX · Platform fee: 1% in native SOL, paid separately. No RIFTX fee deduction. Network fee is additional. Capital locked until Dec 5, 19:00 UTC. Claims, compound and withdrawals require both your signature and operator approval before the quote expires. Base APR 30%; callout boosts not activated.';
+ button.className='btn gold';button.textContent='GET EXACT SOL FEE';box.append(p,button);
+ const id=crypto.randomUUID();let submitted=null,attempted=false,order=null,signedWire=null;
+ const sol=x=>{const n=BigInt(x);return (n/1000000000n).toString()+'.'+(n%1000000000n).toString().padStart(9,'0');};
  button.onclick=async()=>{if(sending||wallet!==state.wallet||state.preview)return;sending=true;button.disabled=true;
  try{
  if(submitted){const result=await custodyReceipt(wallet,id,submitted);p.textContent='Transaction '+submitted+' · '+result.status;if(result.status==='FINALIZED'){button.hidden=true;await refreshPosition();}else{button.textContent='Check finality again';button.disabled=false;}return;}
- const order=await custodyOrder(wallet,id,kind,amount);
- if(wallet!==state.wallet||state.preview)return;
- if(kind!=='stake'){modal('REQUEST RECORDED','Order '+id+' · '+order.status+'. Payment is not complete until finalized on Solana.');await refreshPosition();return;}
- if(!order.wire||attempted)throw Error('Deposit already attempted. Check wallet history; never send twice.');
- p.textContent='Exact transfer: '+order.gross+' RIFTX · Fee '+order.fee+' · Net principal '+order.net+'. Confirm only this transaction in Phantom.';
- attempted=true;submitted=await signDeposit(provider(),wallet,order.wire);p.textContent='Submitted '+submitted+' · Checking finality';
+ if(!order){
+  order=await custodyOrder(wallet,id,kind,amount);
+  if(wallet!==state.wallet||state.preview)return;
+  if(order.mint!==C.mint||!order.wire||order.feeCurrency!=='SOL')throw Error('Invalid quote or order already submitted');
+  p.textContent='RIFTX amount: '+order.gross+' · Platform fee: '+sol(order.feeLamports)+' SOL · Estimated network fee: '+sol(order.networkFeeLamports)+' SOL · Total SOL: '+sol(BigInt(order.feeLamports)+BigInt(order.networkFeeLamports))+' · Treasury: '+order.solFee.destination+'. '+(kind==='stake'?'All RIFTX goes into staking.':'Both signatures are required; no platform fee is transferred until the payout executes. Coordinate approval with the operator before signing.');
+  button.textContent=kind==='stake'?'CONFIRM IN PHANTOM':'AUTHORIZE PAYOUT IN PHANTOM';button.disabled=false;return;
+ }
+ if(Date.now()>order.expires)throw Error('Quote expired. Close this review and check vault history before requesting again.');
+ if(kind!=='stake'){
+  if(!signedWire)signedWire=await signPayout(provider(),wallet,order);
+  const r=await custodyPayoutSignature(wallet,id,signedWire);
+  modal('PAYOUT AUTHORIZED','Order '+id+' · '+r.status+'. The operator must co-sign before expiry. No SOL platform fee has been transferred yet. If it expires, the order requires recovery before retrying.');await refreshPosition();return;
+ }
+ if(attempted)throw Error('Deposit already attempted. Check wallet history; never send twice.');
+ attempted=true;submitted=await signDeposit(provider(),wallet,order);p.textContent='Submitted '+submitted+' · Checking finality';
  const result=await custodyReceipt(wallet,id,submitted);p.textContent='Transaction '+submitted+' · '+result.status;if(result.status==='FINALIZED'){button.hidden=true;await refreshPosition();}else{button.textContent='Check finality again';button.disabled=false;}
  }catch(e){p.textContent=e.message+(attempted&&!submitted?' · Check Phantom history before attempting another deposit.':'');if(!attempted||submitted)button.disabled=false;}finally{sending=false;}};
  modal(kind.toUpperCase()+' REVIEW',box);
  }catch(e){modal('RIFT VAULT',e.message);}
 }
-async function custodyHistory(){try{await ensureCustody();await refreshPosition();const box=document.createElement('div');for(const o of state.position?.orders||[]){const p=document.createElement('p');p.textContent=o.kind.toUpperCase()+' · '+o.gross+' RIFTX · '+o.status+' · '+o.id+(o.signature?' · Finalized '+o.signature:o.submitted_signature?' · Submitted '+o.submitted_signature:'');box.append(p);}if(!box.children.length)box.textContent='No orders yet.';modal('VAULT HISTORY',box);}catch(e){modal('VAULT HISTORY',e.message);}}
+async function custodyHistory(){try{await ensureCustody();await refreshPosition();const box=document.createElement('div');for(const o of state.position?.orders||[]){const p=document.createElement('p');p.textContent=o.kind.toUpperCase()+' · '+o.gross+' RIFTX'+(o.feeSOL?' · Fee '+o.feeSOL+' SOL':'')+' · '+o.status+' · '+o.id+(o.signature?' · Finalized '+o.signature:o.submitted_signature?' · Submitted '+o.submitted_signature:'');box.append(p);}if(!box.children.length)box.textContent='No orders yet.';modal('VAULT HISTORY',box);}catch(e){modal('VAULT HISTORY',e.message);}}
 async function ensureOffchain(){
  const wallet=state.wallet;if(!wallet||state.preview)throw Error('Connect Phantom and exit preview');
  if(!C.offchainReady)throw Error('Off-chain database unavailable');
