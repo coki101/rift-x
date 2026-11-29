@@ -1,13 +1,17 @@
 import {readFile} from 'node:fs/promises';
-import {randomBytes} from 'node:crypto';
-import {address,createChallenges} from '../RIFT-X-callout-verifier/src/core.mjs';
+import {randomBytes,verify} from 'node:crypto';
+import {address,walletKey} from '../RIFT-X-callout-verifier/src/core.mjs';
 import {units,fmt,accrue,apply} from './math.mjs';
 import {startTracker} from './tracker.mjs';
 const end=Date.parse('2026-12-05T19:00:00Z'), price=25000n; // fixed test-only price, 0.025 USD
 export const enabled=process.env.RIFT_OFFCHAIN_TEST==='yes';
 let pool, ready=false;
 const origin=process.env.WEB_ORIGIN||'http://localhost:3000';
-const challenges=createChallenges(origin),sessions=new Map();
+const pending=new Map(),sessions=new Map();
+const challenges={
+ issue(wallet){if(!address(wallet))throw Error('Invalid wallet');for(const [k,v] of pending)if(v.expires<=Date.now())pending.delete(k);if(pending.size>=1000)throw Error('Too many requests');const nonce=randomBytes(24).toString('hex'),expires=Date.now()+120000;const message=['RIFT X | Off-chain TEST account login','Origin: '+origin,'Wallet: '+wallet,'Nonce: '+nonce,'Expires: '+new Date(expires).toISOString(),'Authorizes a temporary session for fictitious staking operations only. No transaction, token approval or real funds.'].join('\n');pending.set(nonce,{wallet,message,expires});return {nonce,message};},
+ consume(d){const c=pending.get(d.nonce);if(!c||c.wallet!==d.wallet||c.expires<=Date.now())return false;pending.delete(d.nonce);try{const sig=Buffer.from(d.signature,'base64');return sig.length===64&&verify(null,Buffer.from(c.message),walletKey(d.wallet),sig);}catch{return false;}}
+};
 let windowStart=0, requests=0;
 function send(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));}
 async function body(req){if(!String(req.headers['content-type']).startsWith('application/json'))throw Error('JSON required');let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>4096)throw Error('Request too large');chunks.push(chunk);}return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
@@ -34,7 +38,7 @@ async function mutate(wallet,data){
  if(!r.rowCount)throw Error('Unknown account');
  const row=r.rows[0];
  const prior=await db.query('SELECT kind,gross FROM rift_test_operations WHERE wallet=$1 AND request_id=$2',[wallet,data.requestId]);
- if(prior.rowCount){if(prior.rows[0].kind!==kind||BigInt(prior.rows[0].gross)!==n)throw Error('Request ID already used');await db.query('COMMIT');return {replayed:true,position:await state(wallet)};}
+ if(prior.rowCount){if(prior.rows[0].kind!==kind||BigInt(prior.rows[0].gross)!==n)throw Error('Request ID already used');await db.query('COMMIT');return {replayed:true,position:view(row,accrue(fromRow(row),Date.now(),end))};}
  const now=Date.now(), result=apply(fromRow(row),kind,n,now,end,price),p=result.position;
  await db.query('UPDATE rift_test_positions SET balance=$2,principal=$3,claim=$4,remainder=$5,last_ms=$6 WHERE wallet=$1',[wallet,String(p.balance),String(p.principal),String(p.claim),String(p.remainder),p.last]);
  await db.query('INSERT INTO rift_test_operations(wallet,request_id,kind,gross,fee,net) VALUES($1,$2,$3,$4,$5,$6)',[wallet,data.requestId,kind,String(result.gross),String(result.fee),String(result.net)]);
