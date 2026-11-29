@@ -1,4 +1,4 @@
-import {custodyLogin,hasCustody,custodyPosition,custodyOrder,custodyReceipt,signDeposit,signPayout,custodyPayoutSignature,recoverCustodyPayout,clearCustody} from './custody-client.js';
+import {custodyLogin,hasCustody,custodyPosition,custodyOrder,custodyReceipt,signDeposit,signPayout,custodyPayoutSignature,custodyStakeSignature,recoverCustodyPayout,clearCustody} from './custody-client.js';
 import {loginOffchain,hasOffchainSession,offchainPosition,offchainOperation,clearOffchainSession} from './offchain-client.js';
 import {verifyCallouts} from '/callout-client.js';
 import {CONFIG as C} from './config.js';
@@ -177,10 +177,12 @@ async function custodyTrade(kind){
   const r=await custodyPayoutSignature(wallet,id,signedWire);
   modal('PAYOUT AUTHORIZED','Order '+id+' · '+r.status+'. The operator must co-sign before expiry. No SOL platform fee has been transferred yet. If it expires, the order requires recovery before retrying.');await refreshPosition();return;
  }
- if(attempted)throw Error('Deposit already attempted. Check wallet history; never send twice.');
- attempted=true;submitted=await signDeposit(provider(),wallet,order);p.textContent='Submitted '+submitted+' · Checking finality';
+ if(attempted&&!signedWire)throw Error('Deposit already attempted. Check wallet history; never send twice.');
+ attempted=true;if(!signedWire)signedWire=await signDeposit(provider(),wallet,order);
+ const submittedOrder=await custodyStakeSignature(wallet,id,signedWire);submitted=submittedOrder.signature;
+ p.textContent='Submitted '+submitted+' · Checking finality';
  const result=await custodyReceipt(wallet,id,submitted);p.textContent='Transaction '+submitted+' · '+result.status;if(result.status==='FINALIZED'){button.hidden=true;await refreshPosition();}else{button.textContent='Check finality again';button.disabled=false;}
- }catch(e){p.textContent=e.message+(attempted&&!submitted?' · Check Phantom history before attempting another deposit.':'');if(!attempted||submitted)button.disabled=false;}finally{sending=false;}};
+ }catch(e){p.textContent=e.message+(attempted&&!submitted?' · Check Phantom history before attempting another deposit.':'');if(!attempted||submitted||signedWire)button.disabled=false;}finally{sending=false;}};
  modal(kind.toUpperCase()+' REVIEW',box);
  }catch(e){modal('RIFT VAULT',e.message);}
 }
