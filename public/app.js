@@ -6,6 +6,8 @@ import {CONFIG as C} from './config.js';
 import {multiplier,countdown,quote,isAddress,volumeBoost} from './logic.mjs';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:d}):'—';
+let vaultHealth={custodyReady:C.custodyReady,custodyDiagnostic:C.custodyDiagnostic};
+async function refreshVaultHealth(){try{const h=await fetchJSON('/api/health');vaultHealth={custodyReady:h.custodyReady,custodyDiagnostic:h.custodyDiagnostic};}catch{vaultHealth={custodyReady:false,custodyDiagnostic:{code:'HEALTH_UNAVAILABLE'}};}return vaultHealth;}
 const state={wallet:'',price:null,balance:null,earnings:null,volumeReview:null,preview:new URLSearchParams(location.search).get('preview')==='1',history:[]};
 const sample={price:.0248,balance:12500,earnings:20,total:42768930,staked:25000,claim:936};
 const characters=[['nova','NOVA','Rebel Commander','The strategist who unites the Rift Resistance.'],['axel','AXEL','Dimensional Explorer','A fearless explorer across collapsing realities.'],['nexus','NEXUS','The Collapse Entity','The cosmic force behind the end of reality.']];
@@ -67,7 +69,7 @@ $('#next-boost').textContent=reviewed?'Model: ×'+reviewed.multiplier+' · '+rev
 $('#progress-fill').style.width='0%';
 const q=quote($('#amount').value,p,apr,C.custodyEnabled&&!state.preview&&!local?0:C.feeBps,C.minimumUSDT);$('#equivalent').textContent=q?'≈ $'+fmt(q.value):'—';$('#estimate').textContent=q?'≈ '+fmt(q.annual)+' $RIFTX':'—';$('#minimum').textContent=p?fmt(C.minimumUSDT/p,8)+' $RIFTX':'—';
 for(const id of ['stake','claim','unstake'])$('#'+id).disabled=false;
-$('#stake-status').textContent=tokenPending()&&!state.preview&&!local?'AWAITING TOKEN LAUNCH · Staking opens after the official RIFTX mint and custody checks.':state.preview?'Illustrative preview — transactions disabled.':C.custodyEnabled?(C.custodyReady?(state.position?.paused===false?'CENTRALIZED CUSTODY · 1% fee in SOL. Payouts require operator approval. Base APR only.':'CUSTODY VAULT · Sign in to check status. No deposits while paused.'):'CUSTODY NOT CONFIGURED · Do not send funds.'):C.offchainTest?(C.offchainReady?'OFF-CHAIN TEST · Fictitious RIFTX only · No real funds or transfers.':'OFF-CHAIN TEST · Database unavailable.'):C.offchainMonitor?(C.offchainReady?'LIVE CALLOUT MONITOR · Staking deposits and withdrawals are not available.':'Monitoring temporarily unavailable · Staking closed.'):C.stakingConfigured?'Review amounts and fees before signing in Phantom.':local?'Practice balance · Local operations only.':'Staking unavailable · No deposits accepted.';
+$('#stake-status').textContent=tokenPending()&&!state.preview&&!local?'AWAITING TOKEN LAUNCH · Staking opens after the official RIFTX mint and custody checks.':state.preview?'Illustrative preview — transactions disabled.':C.custodyEnabled?(vaultHealth.custodyReady?(state.position?.paused===false?'CENTRALIZED CUSTODY · 1% fee in SOL. Payouts require operator approval. Base APR only.':'CUSTODY VAULT · Sign in to check status. No deposits while paused.'):'CUSTODY NOT CONFIGURED · Do not send funds.'):C.offchainTest?(C.offchainReady?'OFF-CHAIN TEST · Fictitious RIFTX only · No real funds or transfers.':'OFF-CHAIN TEST · Database unavailable.'):C.offchainMonitor?(C.offchainReady?'LIVE CALLOUT MONITOR · Staking deposits and withdrawals are not available.':'Monitoring temporarily unavailable · Staking closed.'):C.stakingConfigured?'Review amounts and fees before signing in Phantom.':local?'Practice balance · Local operations only.':'Staking unavailable · No deposits accepted.';
 $('#chart-value').textContent=p?'$'+fmt(p,10):'—';drawChart();}
 function drawChart(){
   const points=state.preview?[.012,.0127,.0124,.0133,.0131,.0148,.0141,.0139,.0152,.016,.0157,.0173,.0164,.0182,.0186,.018,.0203,.021,.0204,.0221,.023,.0248]:state.history.map(item=>item.price);
@@ -143,8 +145,9 @@ async function transaction(kind){
 async function ensureCustody(){
  if(tokenPending())throw Error('RIFTX token has not launched. No deposits are accepted.');
  const wallet=state.wallet;if(!wallet||state.preview)throw Error('Connect Phantom and exit preview');
- if(!C.custodyReady){
-  const code=C.custodyDiagnostic?.code||'UNKNOWN';
+ await refreshVaultHealth();
+ if(!vaultHealth.custodyReady){
+  const code=vaultHealth.custodyDiagnostic?.code||'UNKNOWN';
   const hints={DB_REQUIRED:'PostgreSQL connection is not configured.',DB_CONNECTION_FAILED:'PostgreSQL connection failed.',DB_SCHEMA_FAILED:'PostgreSQL schema initialization failed.',DB_WALLET_MISMATCH:'The stored custody configuration differs from the current wallet configuration.',WALLET_CONFIG_INVALID:'Wallet addresses are missing, invalid or conflict with environment variables.',RPC_UNAVAILABLE:'Solana RPC is unavailable.',RPC_CONFIG_INVALID:'Solana RPC configuration is invalid.',RPC_WRONG_NETWORK:'Solana RPC is not connected to mainnet.',MINT_NOT_FOUND:'The configured token mint was not found on Solana.',MINT_EXTENSIONS_UNSUPPORTED:'The configured token has unsupported extensions or authorities.',PRINCIPAL_ATA_MISSING:'Principal wallet has no associated RIFTX token account.',REWARDS_ATA_MISSING:'Rewards wallet has no associated RIFTX token account.',TREASURY_ATA_MISSING:'Treasury wallet has no associated RIFTX token account.',MODE_CONFLICT:'Test and custody settings conflict.'};
   throw Error('Vault unavailable ['+code+']. '+(hints[code]||'The operator must review the server logs.')+' Do not send funds.');
  }
@@ -164,7 +167,8 @@ async function custodyTrade(kind){
  const blocked=(status,notice)=>{setView({enabled:false,status,tone:'blocked',notice});view.label(status.toUpperCase());};
  if(state.preview){setView({balance:null,price:null,fillBalance:false,enabled:false,status:'Design preview',tone:'blocked',notice:'Illustrative interface only. No transactions or financial balances are available in preview.'});view.label('DESIGN PREVIEW');return;}
  if(tokenPending()){blocked('Awaiting token launch','The official RIFTX mint is not configured. This review is available before launch, but no deposits, rewards or withdrawals can be executed.');return;}
- if(!C.custodyEnabled||!C.custodyReady){blocked('Vault unavailable','The custody engine is not ready. No funds are accepted. '+(C.custodyDiagnostic?.code||''));return;}
+ await refreshVaultHealth();if(!alive()||wallet!==state.wallet||state.preview)return;
+ if(!C.custodyEnabled||!vaultHealth.custodyReady){const code=vaultHealth.custodyDiagnostic?.code||'UNKNOWN';blocked('Vault unavailable','The custody engine is not ready. No funds are accepted. '+code+(vaultHealth.custodyDiagnostic?.retryScheduled?' · Automatic recovery scheduled.':'') );view.label('RETRY CONNECTION');button.disabled=false;button.onclick=()=>custodyTrade(kind);return;}
  if(kind==='unstake'&&!countdown(C.unlockAt).ended){blocked('Capital locked','Principal unlocks '+new Date(C.unlockAt).toUTCString()+'.');return;}
  if(['stake','compound'].includes(kind)&&countdown(C.unlockAt).ended){blocked('Staking period closed','The configured staking period has ended.');return;}
  // First action authenticates the wallet; opening the modal itself does not request a signature.
@@ -319,5 +323,5 @@ function renderVolumeExample(){
  $('#volume-example-next').textContent=v?'$'+format(v.nextUSD):'—';
 }
 $('#volume-example').addEventListener('input',renderVolumeExample);renderVolumeExample();
-$('#preview-toggle').onclick=()=>preview(!state.preview);$('#exit-preview').onclick=()=>preview(false);preview(state.preview);setInterval(()=>{refreshMarket();refreshBalance();refreshPosition()},C.refreshMs);
+$('#preview-toggle').onclick=()=>preview(!state.preview);$('#exit-preview').onclick=()=>preview(false);preview(state.preview);setInterval(()=>{refreshMarket();refreshBalance();refreshPosition();void refreshVaultHealth().then(()=>render());},C.refreshMs);
 const nav=$('#navigation');$('.mobile-menu').onclick=()=>{const opened=nav.classList.toggle('open');$('.mobile-menu').setAttribute('aria-expanded',String(opened));};$$('#navigation a').forEach(a=>a.onclick=()=>{nav.classList.remove('open');$('.mobile-menu').setAttribute('aria-expanded','false');});const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){$$('#navigation a').forEach(a=>a.classList.toggle('active',a.hash==='#'+entry.target.id));}},{rootMargin:'-20% 0px -65% 0px'});$$('main section').forEach(s=>observer.observe(s));
