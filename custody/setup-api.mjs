@@ -15,7 +15,7 @@ function fail(code){throw Object.assign(Error(code),{safeCode:code});}
 function summary(){return {custodyEnabled,custodyReady:custodyReady(),diagnostic:custodyDiagnostic().code,realFundsFlag:process.env.RIFT_REAL_FUNDS==='yes',stakingActivationPerformed:false};}
 async function inspect(){
  const owners=resolveWallets();
- if(!address(CONFIG.mint))return {publicStatus:{mint:null,network:'Solana Mainnet',rows:Object.entries(owners).map(([role,owner])=>({role,owner,ata:null,status:'AWAITING_MINT'})),allReady:false,...summary()}};
+ if(!address(CONFIG.mint))return {publicStatus:{mint:null,network:'Solana Mainnet',rows:Object.entries(owners).map(([role,owner])=>({role,owner,ata:null,status:role==='treasury'?'SOL_READY':'AWAITING_MINT'})),allReady:false,...summary()}};
  const {Connection,PublicKey,Transaction}=require('@solana/web3.js');
  const spl=require('@solana/spl-token');
  const connection=new Connection(process.env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized');
@@ -25,7 +25,9 @@ async function inspect(){
  const info=await spl.getMint(connection,mint,'finalized',program);
  if(info.freezeAuthority||info.decimals>9||spl.getExtensionTypes(info.tlvData).some(x=>![spl.ExtensionType.MetadataPointer,spl.ExtensionType.TokenMetadata].includes(x)))fail('MINT_EXTENSIONS_UNSUPPORTED');
  const rows=await Promise.all(Object.entries(owners).map(async([role,value])=>{
-  const owner=new PublicKey(value),ata=spl.getAssociatedTokenAddressSync(mint,owner,false,program);
+  const owner=new PublicKey(value);
+  if(role==='treasury'){const native=await connection.getAccountInfo(owner,'finalized');return {role,owner:value,ata:null,status:PublicKey.isOnCurve(owner.toBytes())&&(!native||native.owner.toBase58()==='11111111111111111111111111111111'&&!native.executable&&native.data.length===0)?'SOL_READY':'INCOMPATIBLE',solLamports:String(native?.lamports||0)};}
+  const ata=spl.getAssociatedTokenAddressSync(mint,owner,false,program);
   const existing=await connection.getAccountInfo(ata,'finalized');
   const row={role,owner:value,ata:ata.toBase58()};
   if(!existing)return {...row,status:'MISSING'};
@@ -34,7 +36,7 @@ async function inspect(){
    return {...row,status:'READY',rawBalance:a.amount.toString()};
   }catch{return {...row,status:'INCOMPATIBLE'};}
  }));
- return {connection,PublicKey,Transaction,spl,mint,program,info,publicStatus:{mint:CONFIG.mint,network:'Solana Mainnet',tokenProgram:program.toBase58(),decimals:info.decimals,rows,allReady:rows.every(r=>r.status==='READY'),...summary()}};
+ return {connection,PublicKey,Transaction,spl,mint,program,info,publicStatus:{mint:CONFIG.mint,network:'Solana Mainnet',tokenProgram:program.toBase58(),decimals:info.decimals,rows,allReady:rows.every(r=>r.status==='READY'||r.status==='SOL_READY'),...summary()}};
 }
 async function prepare(wallet){
  if(process.env.RIFT_REAL_FUNDS==='yes')fail('SETUP_BLOCKED_WHILE_REAL_FUNDS_ENABLED');
