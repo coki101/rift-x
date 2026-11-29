@@ -38,7 +38,7 @@ test('reject altered native payment, extra instructions, signer and token accoun
   t=>t.transaction.message.instructions.push(t.transaction.message.instructions[1]),
   t=>t.transaction.message.accountKeys.find(k=>k.pubkey==='rewards').signer=false,
   t=>t.meta.postBalances[0]++,
-  t=>t.meta.postBalances.at(-1)++,
+  t=>t.meta.postBalances[t.meta.postBalances.length-1]++,
   t=>t.meta.postTokenBalances[1].uiTokenAmount.amount='999',
   t=>t.transaction.message.recentBlockhash='wrong',
   t=>t.meta.err={InstructionError:[1,'Custom']}
