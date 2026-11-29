@@ -6,17 +6,21 @@ const {Connection,PublicKey,Transaction,TransactionInstruction}=require('@solana
 const {getMint,getAccount,getAssociatedTokenAddressSync,createTransferCheckedInstruction,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,getExtensionTypes,ExtensionType}=require('@solana/spl-token');
 const MEMO='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const key=s=>new PublicKey(s);
+// Return only stable diagnostic codes, never RPC URLs or wallet credentials.
+async function checkStage(code,fn){try{return await fn();}catch(cause){throw Object.assign(Error(code,{cause}),{code});}}
 export async function connectCustody(mint,env=process.env){
- const owners=resolveWallets(env);
- const connection=new Connection(env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized');
- if(await connection.getGenesisHash()!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')throw Error('Incorrect Solana network');
- const m=key(mint),mintAccount=await connection.getAccountInfo(m,'finalized');
- const program=mintAccount?.owner;if(!program||!program.equals(TOKEN_PROGRAM_ID)&&!program.equals(TOKEN_2022_PROGRAM_ID))throw Error('Unsupported token program');
- const info=await getMint(connection,m,'finalized',program);
+ const owners=await checkStage('WALLET_CONFIG_INVALID',()=>resolveWallets(env));
+ const connection=await checkStage('RPC_CONFIG_INVALID',()=>new Connection(env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized'));
+ const genesis=await checkStage('RPC_UNAVAILABLE',()=>connection.getGenesisHash());
+ if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')throw Object.assign(Error('Incorrect Solana network'),{code:'RPC_WRONG_NETWORK'});
+ const m=await checkStage('MINT_INVALID',()=>key(mint)),mintAccount=await checkStage('RPC_MINT_LOOKUP_FAILED',()=>connection.getAccountInfo(m,'finalized'));
+ if(!mintAccount)throw Object.assign(Error('Mint not found'),{code:'MINT_NOT_FOUND'});
+ const program=mintAccount?.owner;if(!program||!program.equals(TOKEN_PROGRAM_ID)&&!program.equals(TOKEN_2022_PROGRAM_ID))throw Object.assign(Error('Unsupported token program'),{code:'MINT_PROGRAM_UNSUPPORTED'});
+ const info=await checkStage('MINT_READ_FAILED',()=>getMint(connection,m,'finalized',program));
  function validateMint(i){if(i.freezeAuthority||i.decimals>9||i.decimals!==info.decimals||getExtensionTypes(i.tlvData).some(x=>![ExtensionType.MetadataPointer,ExtensionType.TokenMetadata].includes(x)))throw Error('Unsupported mint configuration or extension');}
- validateMint(info);
+ await checkStage('MINT_EXTENSIONS_UNSUPPORTED',()=>validateMint(info));
  const ata=owner=>getAssociatedTokenAddressSync(m,key(owner),false,program).toBase58();
- const accounts=Object.fromEntries(Object.entries(owners).map(([k,v])=>[k,ata(v)]));
+ const accounts=await checkStage('WALLET_OWNER_INVALID',()=>Object.fromEntries(Object.entries(owners).map(([k,v])=>[k,ata(v)])));
  async function account(owner){const a=await getAccount(connection,key(ata(owner)),'finalized',program);if(!a.owner.equals(key(owner))||!a.mint.equals(m)||a.isFrozen||a.delegate||a.closeAuthority||getExtensionTypes(a.tlvData).some(x=>x!==ExtensionType.ImmutableOwner))throw Error('Unexpected token account state or extension');return a.amount;}
  async function balances(){validateMint(await getMint(connection,m,'finalized',program));const [principal,rewards,treasury]=await Promise.all(Object.values(owners).map(account));return {principal,rewards,treasury};}
  const cfg={mint,decimals:info.decimals,tokenProgram:program.toBase58(),memoProgram:MEMO};
@@ -46,6 +50,10 @@ export async function connectCustody(mint,env=process.env){
  const pair=(Array.isArray(pairs)?pairs:[]).filter(p=>p.baseToken?.address===mint&&Number(p.liquidity?.usd)>=liquidity&&Number(p.priceUsd)>0).sort((a,b)=>b.liquidity.usd-a.liquidity.usd)[0];
  if(!pair)throw Error('No sufficiently liquid market');const price=Math.floor(Number(pair.priceUsd)*1000000);if(!Number.isSafeInteger(price)||price<=0)throw Error('Price precision unavailable');return BigInt(price);
  }
- await balances();
+ // Validate each required associated token account independently at startup.
+ for(const [role,owner] of Object.entries(owners)){
+  const prefix=role.toUpperCase();
+  try{await account(owner);}catch(cause){const code=cause?.name==='TokenAccountNotFoundError'?prefix+'_ATA_MISSING':prefix+'_ATA_CHECK_FAILED';throw Object.assign(Error(code,{cause}),{code});}
+ }
  return {...cfg,owners,accounts,balances,plan,build,receipt,recent,priceMicro};
 }
