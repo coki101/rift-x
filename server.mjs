@@ -43,7 +43,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/api/health')return json(res,200,{ok:true,stakingConfigured:!custodyEnabled&&!offchainEnabled&&stakingConfigured(),custodyEnabled,custodyReady:custodyReady(),custodyDiagnostic:tokenConfigured?custodyDiagnostic():{code:'PRE_LAUNCH'},tokenConfigured,offchainTest:testMode,offchainMonitor:monitorOnly,offchainReady:offchainReady(),calloutVerifierInstalled:true});
  if(u.pathname==='/api/staking'){
    if(offchainEnabled||custodyEnabled)return json(res,503,{error:'On-chain operations disabled in off-chain mode'});
-   if(!CONFIG.stakingProgram||!CONFIG.stakingAdmin||!CONFIG.mint)return json(res,503,{error:'Rift Vault staking is awaiting activation'});
+   if(!stakingConfigured())return json(res,503,{error:'Legacy staking is disabled; native SOL fee custody is required'});
    if(!isAddress(u.searchParams.get('owner')))return json(res,400,{error:'Invalid wallet'});
    const {stakingRequest}=await import('./staking-api.mjs');
    return json(res,200,await stakingRequest(u.searchParams));
