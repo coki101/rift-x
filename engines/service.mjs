@@ -21,7 +21,7 @@ export function offchainReady(){return enabled&&ready;}
 export async function initializeOffchain(mint){
  if(!enabled)return;
  if(!address(mint)||!process.env.DATABASE_URL)throw Error('Off-chain service requires mint and DATABASE_URL');
- if(process.env.RIFT_REAL_FUNDS==='yes')throw Error('Real custody intentionally unavailable');
+ if(!monitorOnly&&process.env.RIFT_REAL_FUNDS==='yes')throw Error('Test balances cannot coexist with real custody');
  const {Pool}=await import('pg');
  pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,statement_timeout:15000,...(monitorOnly?{options:'-c search_path=rift_monitor'}:{})});
  pool.on('error',()=>console.error('Off-chain database connection error'));
