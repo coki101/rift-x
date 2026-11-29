@@ -21,7 +21,7 @@ function requireOpen(c){if(c.paused||process.env.RIFT_REAL_FUNDS!=='yes')throw E
 async function reconcile(db){
  const t=now();const list=(await db.query('SELECT * FROM '+pos)).rows;
  let principal=0n,rewards=0n;
- for(const row of list){const p=settleTime(account(row),t,end);principal+=p.principal;rewards+=p.claim+maximumReward(p.principal,end-p.last)+1n;}
+ for(const row of list){const p=settleTime(account(row),t,end);principal+=p.principal;rewards+=p.claim+maximumReward(p.principal,end-p.last)+(p.principal>0n||p.remainder>0n?1n:0n);}
  const pending=(await db.query("SELECT kind,gross,net,details,status FROM "+orders+" WHERE status IN ('QUOTED','REQUESTED','PREPARED','REVIEW')")).rows;
  for(const o of pending){
  if(o.kind==='stake'){if(o.status==='QUOTED'&&o.details.expires<t)continue;rewards+=maximumReward(BigInt(o.net),end-Math.min(t,end))+1n;}
@@ -89,8 +89,8 @@ async function prepare(id){return transaction(async(db,c)=>{
  return {id,authority:detail.authority,wire:detail.wire,expires:detail.expires};
  });}
 async function cycle(){if(busy||!ready)return;busy=true;try{
- const receipts=await chain.recent();const pending=(await pool.query("SELECT id FROM "+orders+" WHERE kind='stake' AND status='QUOTED' ORDER BY created_at DESC LIMIT 250")).rows;
- for(const o of pending){const matches=receipts.filter(r=>!r.err&&String(r.memo||'').includes('RIFT-X:'+o.id));for(const r of matches){try{await finalize(o.id,r.signature,null);}catch{console.warn('Deposit needs manual review:',o.id);}}}
+ const receipts=await chain.recent();const pending=(await pool.query("SELECT id FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
+ for(const o of pending){const matches=receipts.filter(r=>!r.err&&String(r.memo||'').includes('RIFT-X:'+o.id));for(const r of matches){try{await finalize(o.id,r.signature,null);}catch{console.warn('Transfer needs manual review:',o.id);}}}
  await transaction(async db=>{await reconcile(db);});
  }catch{try{await transaction(db=>pause(db,'Automatic verification or reconciliation unavailable'));}catch{}console.warn('Custody worker unavailable');}finally{busy=false;}}
 export function custodyReady(){return custodyEnabled&&ready;}
