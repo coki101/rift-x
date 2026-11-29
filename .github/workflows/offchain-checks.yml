@@ -1,0 +1,26 @@
+name: Off-chain test checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/offchain-vault]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - name: Syntax checks
+        run: |
+          node --check server.mjs
+          node --check engines/math.mjs
+          node --check engines/service.mjs
+          node --check engines/tracker.mjs
+          node --check public/app.js
+          node --check public/offchain-client.js
+      - run: npm test
