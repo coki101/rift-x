@@ -6,9 +6,9 @@ export function volumeCents(input){
 }
 export function calloutLink(input,mint){
  if(typeof input!=='string'||input.length>300||!address(mint))throw Error('INVALID_CALLOUT_LINK');
- let u;try{u=new URL(input);}catch{throw Error('INVALID_CALLOUT_LINK');}
- const m=/^\/callouts\/([1-9A-HJ-NP-Za-km-z]{32,44})\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/?$/i.exec(u.pathname);
- if(u.origin!=='https://pump.fun'||u.username||u.password||!m||m[1]!==mint)throw Error('RIFTX_CALLOUT_LINK_REQUIRED');
+ // Accept only the documented share-link shape; never fetch user-supplied URLs.
+ const m=/^https:\/\/pump\.fun\/callouts\/([1-9A-HJ-NP-Za-km-z]{32,44})\/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})\/?(?:[?#][^\s]*)?$/.exec(input);
+ if(!m||m[1]!==mint)throw Error('RIFTX_CALLOUT_LINK_REQUIRED');
  return {id:m[2].toLowerCase(),url:'https://pump.fun/callouts/'+mint+'/'+m[2].toLowerCase()};
 }
 export function displayVolume(cents){
