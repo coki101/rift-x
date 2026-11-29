@@ -95,11 +95,11 @@ async function cycle(){if(busy||!ready)return;busy=true;try{
  }catch{try{await transaction(db=>pause(db,'Automatic verification or reconciliation unavailable'));}catch{}console.warn('Custody worker unavailable');}finally{busy=false;}}
 export function custodyReady(){return custodyEnabled&&ready;}
 export async function initializeCustody(mint){
- if(!custodyEnabled)return;if(!process.env.DATABASE_URL)throw Error('Database required');
+ if(!custodyEnabled)return;if(process.env.RIFT_OFFCHAIN_TEST==='yes'&&process.env.RIFT_MONITOR_ONLY!=='yes')throw Error('Test and custody modes cannot coexist');if(!process.env.DATABASE_URL)throw Error('Database required');
  const {connectCustody}=await import('./solana.mjs');chain=await connectCustody(mint);
  const {Pool}=await import('pg');pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,statement_timeout:20000});pool.on('error',()=>console.error('Custody database unavailable'));
  await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
- const fingerprint=createHash('sha256').update(JSON.stringify({mint,owners:chain.owners,decimals:chain.decimals,end})).digest('hex');
+ const fingerprint=createHash('sha256').update(JSON.stringify({mint,owners:chain.owners,decimals:chain.decimals,tokenProgram:chain.tokenProgram,end})).digest('hex');
  await pool.query('INSERT INTO '+ctl+'(id,fingerprint) VALUES(1,$1) ON CONFLICT DO NOTHING',[fingerprint]);
  const c=(await pool.query('SELECT fingerprint FROM '+ctl+' WHERE id=1')).rows[0];if(c.fingerprint!==fingerprint)throw Error('Custody configuration mismatch: use reviewed migration');
  ready=true;void cycle();setInterval(cycle,30000).unref();
