@@ -3,11 +3,12 @@ import {randomBytes,verify} from 'node:crypto';
 import {address,walletKey} from '../RIFT-X-callout-verifier/src/core.mjs';
 import {units,fmt,accrue,apply} from './math.mjs';
 import {startTracker} from './tracker.mjs';
+import {volumeStatus,submitVolume,reviewQueue,decideVolume} from './volume-review.mjs';
 const end=Date.parse('2026-12-05T19:00:00Z'), price=25000n; // fixed test-only price, 0.025 USD
 export const monitorOnly=process.env.RIFT_MONITOR_ONLY==='yes';
 export const testMode=!monitorOnly&&process.env.RIFT_OFFCHAIN_TEST==='yes';
 export const enabled=monitorOnly||testMode;
-let pool, ready=false;
+let pool, ready=false,monitorMint='';
 const origin=process.env.WEB_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:3000';
 const pending=new Map(),sessions=new Map();
 const challenges={
@@ -28,10 +29,14 @@ export async function initializeOffchain(mint){
  // Public monitoring is physically separated from fictional balances.
  if(monitorOnly)await pool.query('CREATE SCHEMA IF NOT EXISTS rift_monitor');
  await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
+ if(monitorOnly){await pool.query(await readFile(new URL('./volume-schema.sql',import.meta.url),'utf8'));monitorMint=mint;}
  startTracker(pool,mint,end);ready=true;
+ console.log('[RIFT MONITOR] '+(monitorOnly?'READY (read-only volume review)':'TEST_READY'));
 }
 export function fromRow(row){return {balance:BigInt(row.balance),principal:BigInt(row.principal),claim:BigInt(row.claim),remainder:BigInt(row.remainder),last:Number(row.last_ms),multiplier:row.multiplier};}
 function view(row,p){if(monitorOnly){const verified=BigInt(row.verified_micro);const known=row.scan_status==='ATTRIBUTED'||verified>0n;return {mode:'MONITOR_ONLY',balance:null,staked:null,claim:null,multiplier:null,apr:null,eligibleMultiplier:known?p.multiplier:null,eligibleAPR:known?30*p.multiplier:null,publishedEarnings:known?Number(verified)/1000000:null,scanStatus:row.scan_status,scannedAt:row.scanned_at,unlockAt:new Date(end).toISOString()};}return {mode:'TEST_ONLY',balance:fmt(p.balance),staked:fmt(p.principal),claim:fmt(p.claim),multiplier:p.multiplier,apr:30*p.multiplier,publishedEarnings:row.scan_status==='ATTRIBUTED'||BigInt(row.verified_micro)>0n?Number(row.verified_micro)/1000000:null,scanStatus:row.scan_status,scannedAt:row.scanned_at,price:0.025,unlockAt:new Date(end).toISOString()};}
+export async function listVolumeReviews(){if(!monitorOnly||!offchainReady())throw Object.assign(Error('CALLOUT_MONITOR_NOT_READY'),{safeCode:'CALLOUT_MONITOR_NOT_READY'});return reviewQueue(pool,monitorMint);}
+export async function adminVolumeReview(admin,data){if(!monitorOnly||!offchainReady())throw Object.assign(Error('CALLOUT_MONITOR_NOT_READY'),{safeCode:'CALLOUT_MONITOR_NOT_READY'});try{return await decideVolume(pool,monitorMint,admin,data);}catch(e){throw Object.assign(Error(e.code==='23505'?'CALLOUT_ALREADY_REVIEWED':/^[A-Z_]+$/.test(e.message)?e.message:'REVIEW_FAILED'),{safeCode:e.code==='23505'?'CALLOUT_ALREADY_REVIEWED':/^[A-Z_]+$/.test(e.message)?e.message:'REVIEW_FAILED'});}}
 async function state(wallet){const r=await pool.query('SELECT * FROM rift_test_positions WHERE wallet=$1',[wallet]);if(!r.rowCount)throw Error('Account not registered');return view(r.rows[0],accrue(fromRow(r.rows[0]),Date.now(),end));}
 async function mutate(wallet,data){
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.requestId||''))throw Error('Request ID required');
@@ -68,6 +73,8 @@ export async function handleOffchain(req,res){
  return send(res,200,{token,position:await state(d.wallet)});
  }
  const wallet=session(req);if(!wallet)return send(res,401,{error:'Sign in with Phantom'});
+ if(monitorOnly&&req.method==='GET'&&route==='/api/offchain/volume')return send(res,200,await volumeStatus(pool,monitorMint,wallet));
+ if(monitorOnly&&req.method==='POST'&&route==='/api/offchain/volume'){try{return send(res,200,await submitVolume(pool,monitorMint,wallet,await body(req)));}catch(e){return send(res,400,{error:/^[A-Z_]+$/.test(e.message)?e.message:'VOLUME_SUBMISSION_FAILED'});}}
  if(req.method==='GET'&&route==='/api/offchain/position')return send(res,200,await state(wallet));
  if(req.method==='POST'&&route==='/api/offchain/operation'){if(monitorOnly)return send(res,403,{error:'Real staking and custody are not enabled'});return send(res,200,await mutate(wallet,await body(req)));}
  return send(res,404,{error:'Unknown endpoint'});

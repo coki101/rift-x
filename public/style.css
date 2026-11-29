@@ -469,3 +469,6 @@ footer nav{min-width:0;flex-wrap:wrap}
 .vault-review [hidden]{display:none!important}
 @media(max-width:420px){.vault-review{padding:12px 12px 10px;gap:9px}.vr-hero{grid-template-columns:42px minmax(0,1fr);padding:11px 42px 11px 9px;gap:9px;min-height:86px}.vr-hero .vr-icon{width:42px;height:42px;border-radius:10px}.vr-icon svg{width:24px;height:24px}.vr-crystal{width:75px;height:75px;right:-18px}.vr-field,.vr-summary{padding:10px}.vr-metrics>div{padding:8px 6px}.vr-metrics small{font-size:8px}.vr-amount{gap:5px}.vr-amount img{width:21px;height:21px}.vr-amount>b{font-size:10px}.vr-action.btn{font-size:12px}}
 @media(prefers-reduced-motion:no-preference){#modal.premium-vault[open]{animation:vr-enter .2s ease-out}@keyframes vr-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}}
+
+/* Read-only callout review form */
+.callout-review-form form{display:grid;gap:12px}.callout-review-form label{display:grid;gap:6px;color:#e5d7ff;font-weight:700;font-size:12px}.callout-review-form input{width:100%;min-width:0;border:1px solid #8261ad;border-radius:8px;background:#100d1c;padding:11px;color:#fff}.callout-review-form p{line-height:1.5;overflow-wrap:anywhere}.callout-review-form [role=status]{background:#251838;border-radius:8px;padding:10px;color:#dec6ff}

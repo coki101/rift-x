@@ -18,3 +18,5 @@ export async function loginOffchain(provider){
 export function hasOffchainSession(wallet){return session?.wallet===wallet;}
 export async function offchainPosition(wallet){if(!hasOffchainSession(wallet))throw Error('Sign in first');try{return await request('position',undefined,session.token);}catch(e){if(e.status===401)clearOffchainSession();throw e;}}
 export async function offchainOperation(wallet,kind,amount,requestId){if(!hasOffchainSession(wallet))throw Error('Sign in first');return request('operation',{kind,amount,requestId},session.token);}
+
+export async function calloutVolume(wallet,data){if(!hasOffchainSession(wallet))throw Error('Sign in first');try{return await request('volume',data,session.token);}catch(e){if(e.status===401)clearOffchainSession();throw e;}}
