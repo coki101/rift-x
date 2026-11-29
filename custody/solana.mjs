@@ -36,7 +36,7 @@ export async function connectCustody(mint,env=process.env){
  if(!tx)return false;
  return checkTransferReceipt(tx,{...order,signature},cfg);
  }
- async function recent(){return connection.getSignaturesForAddress(key(accounts.principal),{limit:50},'finalized');}
+ async function recent(){const rows=await Promise.all([accounts.principal,accounts.rewards].map(a=>connection.getSignaturesForAddress(key(a),{limit:50},'finalized')));return [...new Map(rows.flat().map(r=>[r.signature,r])).values()];}
  async function priceMicro(){
  const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+mint,{signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error('Price unavailable');const pairs=await response.json();const liquidity=Number(env.RIFT_MIN_MARKET_LIQUIDITY_USD||25000);
