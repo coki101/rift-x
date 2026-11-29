@@ -56,7 +56,7 @@ async function newOrder(wallet,d){
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
  const plan=chain.plan(kind,wallet,n,feeLamports,d.id);
  let detail={...plan,created:t,expires:t+120000,pricePico:String(price),solPricePico:String(solPrice),feeCurrency:'SOL'},status='QUOTED';
- const active=await db.query("SELECT 1 FROM "+orders+" WHERE wallet=$1 AND ((status='QUOTED' AND (details->>'expires')::bigint>$2) OR (kind<>'stake' AND status IN ('REQUESTED','PREPARED','REVIEW')))",[wallet,t]);if(active.rowCount)throw Error('Existing active order');
+ const active=await db.query("SELECT 1 FROM "+orders+" WHERE wallet=$1 AND ((status='QUOTED' AND ((details->>'expires')::bigint>$2 OR details ? 'submittedSignature')) OR (kind<>'stake' AND status IN ('REQUESTED','PREPARED','REVIEW')))",[wallet,t]);if(active.rowCount)throw Error('Existing active order');
  if(kind==='stake'){
  if(t>=end-120000)throw Error('Staking period closed');
  assertMinimum(n,price,chain.decimals,1000000000000n);
@@ -79,7 +79,8 @@ async function finalize(id,signature,wallet){
  if(!o||(wallet&&o.wallet!==wallet)||wallet&&o.kind!=='stake')throw Error('Order unavailable');
  if(o.status==='FINALIZED'){if(o.signature!==signature)throw Error('Different receipt already credited');return {status:'FINALIZED'};}
  if(!(o.kind==='stake'?['QUOTED','REVIEW']:['PREPARED','REVIEW']).includes(o.status)||!o.details.wire)throw Error('Order not prepared');
- const valid=await chain.receipt(signature,o.details);if(!valid){await db.query('UPDATE '+orders+' SET details=$2 WHERE id=$1',[id,JSON.stringify({...o.details,submittedSignature:signature})]);return {status:'AWAITING_FINALITY'};}
+ if(o.details.submittedSignature&&o.details.submittedSignature!==signature)throw Error('Different signature from stored authorization');
+ const valid=await chain.receipt(signature,o.details);if(!valid)return {status:'AWAITING_FINALITY'};
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[o.wallet])).rows[0];
  const p=settleTime(account(row),now(),end);
  if(o.kind==='stake'||o.kind==='compound')p.principal+=BigInt(o.net);
@@ -130,15 +131,16 @@ async function submitPayout(wallet,d){
 async function cancelExpiredPayout(id,wallet=null){
  return transaction(async(db,c)=>{
   const o=(await db.query('SELECT * FROM '+orders+' WHERE id=$1 FOR UPDATE',[id])).rows[0];
-  if(!o||o.kind==='stake'||wallet&&wallet!==o.wallet)throw Error('Payout unavailable');
+  if(!o||wallet&&wallet!==o.wallet)throw Error('Order unavailable');
   if(o.status==='CANCELLED'||o.status==='FINALIZED')return {id,status:o.status};
-  if(!['REQUESTED','PREPARED','REVIEW'].includes(o.status))throw Error('Payout not reserved');
-  const proof=await chain.expiredPayout(o.details);
+  const stake=o.kind==='stake';
+  if(stake?o.status!=='QUOTED'||!o.details.signedWire:!['REQUESTED','PREPARED','REVIEW'].includes(o.status))throw Error('Order not reserved');
+  const proof=await chain.expiredPayout(stake?{...o.details,wire:o.details.signedWire,userSignature:o.details.submittedSignature}:o.details);
   if(!['EXPIRED','FAILED'].includes(proof))return {id,status:o.status,recovery:proof};
-  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[o.wallet])).rows[0],p=settleTime(account(row),now(),end);
+  if(!stake){const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[o.wallet])).rows[0],p=settleTime(account(row),now(),end);
   if(o.kind==='unstake')p.principal+=BigInt(o.gross);else p.claim+=BigInt(o.gross);
-  await save(db,o.wallet,p);
-  await db.query("UPDATE "+orders+" SET status='CANCELLED' WHERE id=$1",[id]);await event(db,'EXPIRED_PAYOUT_RESTORED',id,{proof});
+  await save(db,o.wallet,p);}
+  await db.query("UPDATE "+orders+" SET status='CANCELLED' WHERE id=$1",[id]);await event(db,'EXPIRED_ORDER_CANCELLED',id,{proof});
   try{await reconcile(db);}catch{await pause(db,'Reconciliation unavailable after payout recovery');}
   return {id,status:'CANCELLED',recovery:proof};
  });
@@ -157,7 +159,7 @@ async function prepare(id){return transaction(async(db,c)=>{
 async function cycle(){if(busy||!ready)return;busy=true;try{
  const receipts=await chain.recent();const pending=(await pool.query("SELECT id,details->>'submittedSignature' AS submitted_signature FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
  for(const o of pending){const matches=receipts.filter(r=>!r.err&&String(r.memo||'').includes('RIFT-X:'+o.id));const signatures=new Set(matches.map(r=>r.signature));if(o.submitted_signature)signatures.add(o.submitted_signature);for(const signature of signatures){try{const result=await finalize(o.id,signature,null);if(result.status==='FINALIZED')break;}catch{console.warn('Transfer needs manual review:',o.id);}}}
- const expired=(await pool.query("SELECT id FROM "+orders+" WHERE kind<>'stake' AND status IN ('REQUESTED','PREPARED') AND (details->>'expires')::bigint<$1 AND (details->>'created')::bigint>$2 LIMIT 20",[now(),now()-900000])).rows;
+ const expired=(await pool.query("SELECT id FROM "+orders+" WHERE ((kind<>'stake' AND status IN ('REQUESTED','PREPARED')) OR (kind='stake' AND status='QUOTED' AND details ? 'signedWire')) AND (details->>'expires')::bigint<$1 AND (details->>'created')::bigint>$2 LIMIT 20",[now(),now()-900000])).rows;
  for(const row of expired){try{await cancelExpiredPayout(row.id);}catch{console.warn('Payout recovery needs review:',row.id);}}
  await transaction(async db=>{await reconcile(db);});
  }catch{try{await transaction(db=>pause(db,'Automatic verification or reconciliation unavailable'));}catch{}console.warn('Custody worker unavailable');}finally{busy=false;}}
