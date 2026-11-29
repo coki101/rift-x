@@ -13,6 +13,7 @@ export const custodyPosition=wallet=>auth(wallet,'position');
 export const custodyOrder=(wallet,id,kind,amount)=>auth(wallet,'order',{id,kind,amount});
 export const custodyReceipt=(wallet,id,signature)=>auth(wallet,'receipt',{id,signature});
 export const recoverCustodyPayout=(wallet,id)=>auth(wallet,'recover-payout',{id});
+export const custodyStakeSignature=(wallet,id,wire)=>auth(wallet,'stake-signature',{id,wire});
 export const custodyPayoutSignature=(wallet,id,wire)=>auth(wallet,'payout-signature',{id,wire});
 async function sdk(){if(!window.solanaWeb3)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='/wallet-sdk.js';s.onload=resolve;s.onerror=()=>reject(Error('Wallet SDK unavailable'));document.head.append(s);});return window.solanaWeb3;}
 async function checkedTransaction(provider,wallet,order){
@@ -27,5 +28,5 @@ async function checkedTransaction(provider,wallet,order){
  if(key(memo.programId)!=='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'||new TextDecoder().decode(memo.data)!=='RIFT-X:'+order.id||memo.keys.length!==1||key(memo.keys[0].pubkey)!==order.authority)throw Error('Unexpected memo');
  return tx;
 }
-export async function signDeposit(provider,wallet,order){const tx=await checkedTransaction(provider,wallet,order);if(order.authority!==wallet)throw Error('Unexpected deposit authority');return (await provider.signAndSendTransaction(tx)).signature;}
+export async function signDeposit(provider,wallet,order){const tx=await checkedTransaction(provider,wallet,order);if(order.authority!==wallet)throw Error('Unexpected deposit authority');const signed=await provider.signTransaction(tx);if(provider.publicKey?.toString()!==wallet)throw Error('Wallet changed');return btoa(String.fromCharCode(...signed.serialize({requireAllSignatures:true,verifySignatures:true})));}
 export async function signPayout(provider,wallet,order){const tx=await checkedTransaction(provider,wallet,order);if(order.authority===wallet)throw Error('Unexpected custody authority');const signed=await provider.signTransaction(tx);if(provider.publicKey?.toString()!==wallet)throw Error('Wallet changed');return btoa(String.fromCharCode(...signed.serialize({requireAllSignatures:false,verifySignatures:true})));}
