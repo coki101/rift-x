@@ -41,7 +41,7 @@ export function startTracker(pool,mint,end){
  if(active)return;active=true;let db;
  try{
  db=await pool.connect();const lock=await db.query('SELECT pg_try_advisory_lock(72631851) AS ok');if(!lock.rows[0].ok)return;
- if(await rpc(c,'getGenesisHash',[])!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')throw Error('Wrong network');
+ if(await rpc(c,'getGenesisHash',[])!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('Wrong network');
  const list=await db.query('SELECT wallet FROM rift_test_positions WHERE wallet>$1 ORDER BY wallet LIMIT 10',[cursor]);
  if(!list.rowCount){cursor='';return;}
  for(const {wallet} of list.rows){cursor=wallet;

@@ -22,7 +22,7 @@ else if(cmd==='approve'){
  const expectedMint=process.env.RIFT_MINT;if(!expectedMint)throw Error('Set and verify RIFT_MINT locally');
  for(const ix of tx.instructions.slice(0,-1)){if(!ix.programId.equals(TOKEN_PROGRAM_ID)&&!ix.programId.equals(TOKEN_2022_PROGRAM_ID))throw Error('Unexpected token program');const decoded=decodeTransferCheckedInstruction(ix,ix.programId);if(decoded.keys.mint.pubkey.toBase58()!==expectedMint||!decoded.keys.owner.pubkey.equals(local.publicKey))throw Error('Mint/authority mismatch');console.log({source:decoded.keys.source.pubkey.toBase58(),destination:decoded.keys.destination.pubkey.toBase58(),amount:decoded.data.amount.toString(),decimals:decoded.data.decimals});}
  const memo=tx.instructions.at(-1);if(memo.programId.toBase58()!=='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'||memo.data.toString()!=='RIFT-X:'+id)throw Error('Invalid memo');
- const conn=new Connection(process.env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized');if(await conn.getGenesisHash()!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')throw Error('Wrong network');
+ const conn=new Connection(process.env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com','finalized');if(await conn.getGenesisHash()!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('Wrong network');
  if(Date.now()>order.expires)throw Error('Prepared transaction expired. Review manually; no automatic replacement.');
  console.log('Verify recipient and amounts independently against the requested order. This will transfer real tokens.');
  const rl=createInterface({input:process.stdin,output:process.stdout});const answer=await rl.question('Type the order ID to authorize: ');rl.close();if(answer!==id)throw Error('Cancelled');
