@@ -65,8 +65,9 @@ export async function connectCustody(mint,env=process.env){
  async function acceptUserSignature(wire,plan){
   if(typeof wire!=='string'||wire.length>2000)throw Error('Invalid signed transaction');
   const original=Transaction.from(Buffer.from(plan.wire,'base64')),signed=Transaction.from(Buffer.from(wire,'base64'));
-  if(!signed.serializeMessage().equals(original.serializeMessage())||!signed.verifySignatures(false)||signed.signatures.length!==2||!signed.signatures.find(x=>x.publicKey.toBase58()===plan.feePayer)?.signature||signed.signatures.find(x=>x.publicKey.toBase58()===plan.authority)?.signature)throw Error('Invalid user signature or modified transaction');
-  if(await connection.getBlockHeight('finalized')>plan.lastValidBlockHeight)throw Error('Quote expired');
+  const stake=plan.authority===plan.feePayer;
+  if(!signed.serializeMessage().equals(original.serializeMessage())||!signed.verifySignatures(stake)||signed.signatures.length!==(stake?1:2)||!signed.signatures.find(x=>x.publicKey.toBase58()===plan.feePayer)?.signature||!stake&&signed.signatures.find(x=>x.publicKey.toBase58()===plan.authority)?.signature)throw Error('Invalid user signature or modified transaction');
+  if(await connection.getBlockHeight('confirmed')>plan.lastValidBlockHeight)throw Error('Quote expired');
   return {wire:signed.serialize({requireAllSignatures:false,verifySignatures:true}).toString('base64'),signature:encodeSignature(signed.signatures.find(x=>x.publicKey.toBase58()===plan.feePayer).signature)};
  }
  // A prepared payout can be cancelled only after finalized blockheight expiry and
@@ -85,5 +86,6 @@ export async function connectCustody(mint,env=process.env){
   if(Date.now()-plan.created>900000||!Number.isSafeInteger(firstBlock)||firstBlock>plan.quoteSlot)return 'REVIEW';
   return 'EXPIRED';
  }
- return {...cfg,owners,accounts,balances,plan,build,receipt,recent,pricePico,acceptUserSignature,expiredPayout};
+ async function broadcast(wire){return connection.sendRawTransaction(Buffer.from(wire,'base64'),{skipPreflight:false,maxRetries:3});}
+ return {...cfg,owners,accounts,balances,plan,build,receipt,recent,pricePico,acceptUserSignature,expiredPayout,broadcast,blockHeight:()=>connection.getBlockHeight('finalized')};
 }
