@@ -2,12 +2,15 @@
 This implementation is centralized custody, not a smart contract. Never activate real funds until independent review, licensing/authorization assessment, funded reserves, PostgreSQL integration, end-to-end testing and operational procedures are complete. No Squads. No private keys in the public server or GitHub. All flags default off; even when configured, the database starts paused. No real transfers have been made during development.
 
 ## Configuration
-Set in Render environment (never public config.js):
+### Editable backend file
+Open `custody/wallets.config.mjs` and fill the three public addresses in `WALLET_CONFIG`. Save, commit and deploy the updated code. All three must be set together. If the file is blank, the backend uses the existing wallet environment variables. Conflicting environment addresses stop initialization: remove them or make them match. This repository is public; do not enter any private keys, seed phrases, operator tokens, or database credentials in the file. Changing wallets after initialization still requires a reviewed migration because the database pins the configuration fingerprint.
+
+Set the remaining settings in Render environment (never public config.js):
 - DATABASE_URL: persistent PostgreSQL, separate from test data (schema rift_custody).
 - RIFT_MINT: actual project mint.
 - SOLANA_RPC_URL: reliable mainnet RPC.
 - WEB_ORIGIN: exact HTTPS origin (Render external URL fallback).
-- RIFT_PRINCIPAL_WALLET, RIFT_REWARDS_WALLET, RIFT_TREASURY_WALLET: three distinct public wallet addresses. Existing associated SPL token accounts are required; create and fund them outside this application. The principal wallet must hold only user backing, not reward reserves. The rewards wallet must be pre-funded; fee wallets must have SOL as needed for network fees.
+- RIFT_PRINCIPAL_WALLET, RIFT_REWARDS_WALLET, RIFT_TREASURY_WALLET: optional alternative to the backend configuration file; three distinct public wallet addresses. Existing associated SPL token accounts are required; create and fund them outside this application. The principal wallet must hold only user backing, not reward reserves. The rewards wallet must be pre-funded; fee wallets must have SOL as needed for network fees.
 - RIFT_OPERATOR_TOKEN: strong unique operator secret (at least 32 characters), held in Render and locally, never frontend/GitHub.
 - RIFT_CUSTODY_ENABLED=yes only after configuration and review; RIFT_REAL_FUNDS=no initially. After validation, explicit yes and operator resume are both required.
 - RIFT_MONITOR_ONLY=yes for callout discovery, RIFT_OFFCHAIN_TEST=no. Callout boosts are not applied to real liabilities until reliable attribution, approved cap and updated reserve model exist.
