@@ -49,7 +49,7 @@ async function newOrder(wallet,d){
  const [price,solPrice]=await Promise.all([chain.priceMicro(),chain.priceMicro('So11111111111111111111111111111111111111112')]);
  const feeLamports=solFeeLamports(n,price,solPrice,chain.decimals);
  return transaction(async(db,c)=>{
- const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:existing.status==='QUOTED'?existing.details.wire:undefined,expires:existing.details.expires,feeCurrency:'SOL',feeLamports:existing.details.solFee?.lamports,networkFeeLamports:existing.details.networkFeeLamports,gross:displayUnits(existing.gross,chain.decimals),net:displayUnits(existing.net,chain.decimals)};}
+ const existing=(await db.query('SELECT * FROM '+orders+' WHERE id=$1',[d.id])).rows[0];if(existing){if(existing.wallet!==wallet||existing.kind!==kind||BigInt(existing.gross)!==n)throw Error('Duplicate request ID');return {id:d.id,status:existing.status,wire:existing.status==='QUOTED'?existing.details.wire:undefined,authority:existing.details.authority,solFee:existing.details.solFee,transfers:existing.details.transfers,tokenProgram:chain.tokenProgram,mint:chain.mint,decimals:chain.decimals,expires:existing.details.expires,feeCurrency:'SOL',feeLamports:existing.details.solFee?.lamports,networkFeeLamports:existing.details.networkFeeLamports,gross:displayUnits(existing.gross,chain.decimals),net:displayUnits(existing.net,chain.decimals)};}
  requireOpen(c);
  const report=await reconcile(db);if(!report.ok)return {error:'Vault paused: insufficient backing'};
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[wallet])).rows[0],t=now();
@@ -69,7 +69,7 @@ async function newOrder(wallet,d){
  detail={...detail,...await chain.build(plan)};
  await db.query('INSERT INTO '+orders+'(id,wallet,kind,gross,fee,net,status,details) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[d.id,wallet,kind,String(n),String(s.fee),String(s.net),status,JSON.stringify(detail)]);
  await event(db,'ORDER_CREATED',d.id,{kind,status});
- return {id:d.id,status,wire:status==='QUOTED'?detail.wire:undefined,expires:status==='QUOTED'?detail.expires:undefined,gross:displayUnits(n,chain.decimals),feeCurrency:'SOL',feeLamports:String(feeLamports),networkFeeLamports:detail.networkFeeLamports,net:displayUnits(s.net,chain.decimals)};
+ return {id:d.id,status,wire:status==='QUOTED'?detail.wire:undefined,authority:detail.authority,solFee:detail.solFee,transfers:detail.transfers,tokenProgram:chain.tokenProgram,mint:chain.mint,decimals:chain.decimals,expires:status==='QUOTED'?detail.expires:undefined,gross:displayUnits(n,chain.decimals),feeCurrency:'SOL',feeLamports:String(feeLamports),networkFeeLamports:detail.networkFeeLamports,net:displayUnits(s.net,chain.decimals)};
  });
 }
 async function finalize(id,signature,wallet){
@@ -77,7 +77,7 @@ async function finalize(id,signature,wallet){
  const o=(await db.query('SELECT * FROM '+orders+' WHERE id=$1 FOR UPDATE',[id])).rows[0];
  if(!o||(wallet&&o.wallet!==wallet)||wallet&&o.kind!=='stake')throw Error('Order unavailable');
  if(o.status==='FINALIZED'){if(o.signature!==signature)throw Error('Different receipt already credited');return {status:'FINALIZED'};}
- if(!['QUOTED','PREPARED','REVIEW'].includes(o.status)||!o.details.wire)throw Error('Order not prepared');
+ if(!(o.kind==='stake'?['QUOTED','REVIEW']:['PREPARED','REVIEW']).includes(o.status)||!o.details.wire)throw Error('Order not prepared');
  const valid=await chain.receipt(signature,o.details);if(!valid){await db.query('UPDATE '+orders+' SET details=$2 WHERE id=$1',[id,JSON.stringify({...o.details,submittedSignature:signature})]);return {status:'AWAITING_FINALITY'};}
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[o.wallet])).rows[0];
  const p=settleTime(account(row),now(),end);
@@ -114,9 +114,9 @@ async function prepare(id){return transaction(async(db,c)=>{
  if(!['REQUESTED','PREPARED'].includes(o.status))throw Error('Not pending');
  if(now()>o.details.expires)throw Error('Payout quote expired; manual reconciliation required');
  const detail=o.details;
- if(o.status==='PREPARED')return {id,authority:detail.authority,feePayer:detail.feePayer,solFee:detail.solFee,wire:detail.wire,expires:detail.expires};
+ if(o.status==='PREPARED')return {id,authority:detail.authority,feePayer:detail.feePayer,solFee:detail.solFee,transfers:detail.transfers,wire:detail.wire,lastValidBlockHeight:detail.lastValidBlockHeight,expires:detail.expires};
  await db.query("UPDATE "+orders+" SET status='PREPARED',details=$2 WHERE id=$1",[id,JSON.stringify(detail)]);await event(db,'PAYOUT_PREPARED',id);
- return {id,authority:detail.authority,feePayer:detail.feePayer,solFee:detail.solFee,wire:detail.wire,expires:detail.expires};
+ return {id,authority:detail.authority,feePayer:detail.feePayer,solFee:detail.solFee,transfers:detail.transfers,wire:detail.wire,lastValidBlockHeight:detail.lastValidBlockHeight,expires:detail.expires};
  });}
 async function cycle(){if(busy||!ready)return;busy=true;try{
  const receipts=await chain.recent();const pending=(await pool.query("SELECT id,details->>'submittedSignature' AS submitted_signature FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
