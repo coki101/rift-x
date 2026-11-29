@@ -33,7 +33,7 @@ async function reconcile(db){
  await db.query('UPDATE '+ctl+' SET last_reconciled=now(),reconciliation=$1 WHERE id=1',[JSON.stringify(report)]);if(!ok)await pause(db,'Insufficient backing');
  return report;
 }
-async function state(wallet){const row=(await pool.query('SELECT * FROM '+pos+' WHERE wallet=$1',[wallet])).rows[0];const c=(await pool.query('SELECT paused,reason FROM '+ctl+' WHERE id=1')).rows[0];const p=settleTime(account(row),now(),end);const total=(await pool.query('SELECT COALESCE(SUM(principal),0) AS total FROM '+pos)).rows[0].total;const history=(await pool.query('SELECT id,kind,status,gross,fee,net,signature FROM '+orders+' WHERE wallet=$1 ORDER BY created_at DESC LIMIT 20',[wallet])).rows;return {mode:'CUSTODY',total:displayUnits(total,chain.decimals),staked:displayUnits(p.principal,chain.decimals),claim:displayUnits(p.claim,chain.decimals),apr:30,multiplier:1,paused:c.paused||process.env.RIFT_REAL_FUNDS!=='yes',reason:c.reason,unlockAt:new Date(end).toISOString(),decimals:chain.decimals,orders:history.map(o=>({...o,gross:displayUnits(o.gross,chain.decimals),fee:displayUnits(o.fee,chain.decimals),net:displayUnits(o.net,chain.decimals)}))};}
+async function state(wallet){const row=(await pool.query('SELECT * FROM '+pos+' WHERE wallet=$1',[wallet])).rows[0];const c=(await pool.query('SELECT paused,reason FROM '+ctl+' WHERE id=1')).rows[0];const p=settleTime(account(row),now(),end);const total=(await pool.query('SELECT COALESCE(SUM(principal),0) AS total FROM '+pos)).rows[0].total;const history=(await pool.query("SELECT id,kind,status,gross,fee,net,signature,details->>'submittedSignature' AS submitted_signature FROM "+orders+' WHERE wallet=$1 ORDER BY created_at DESC LIMIT 20',[wallet])).rows;return {mode:'CUSTODY',total:displayUnits(total,chain.decimals),staked:displayUnits(p.principal,chain.decimals),claim:displayUnits(p.claim,chain.decimals),apr:30,multiplier:1,paused:c.paused||process.env.RIFT_REAL_FUNDS!=='yes',reason:c.reason,unlockAt:new Date(end).toISOString(),decimals:chain.decimals,orders:history.map(o=>({...o,gross:displayUnits(o.gross,chain.decimals),fee:displayUnits(o.fee,chain.decimals),net:displayUnits(o.net,chain.decimals)}))};}
 async function newOrder(wallet,d){
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d.id||''))throw Error('Request ID required');
  const n=quoteUnits(d.amount,chain.decimals),s=split(n),kind=d.kind;if(!['stake','claim','unstake','compound'].includes(kind))throw Error('Unknown action');
@@ -67,7 +67,7 @@ async function finalize(id,signature,wallet){
  if(!o||(wallet&&o.wallet!==wallet)||wallet&&o.kind!=='stake')throw Error('Order unavailable');
  if(o.status==='FINALIZED'){if(o.signature!==signature)throw Error('Different receipt already credited');return {status:'FINALIZED'};}
  if(!['QUOTED','PREPARED','REVIEW'].includes(o.status)||!o.details.wire)throw Error('Order not prepared');
- const valid=await chain.receipt(signature,o.details);if(!valid)return {status:'AWAITING_FINALITY'};
+ const valid=await chain.receipt(signature,o.details);if(!valid){await db.query('UPDATE '+orders+' SET details=$2 WHERE id=$1',[id,JSON.stringify({...o.details,submittedSignature:signature})]);return {status:'AWAITING_FINALITY'};}
  const row=(await db.query('SELECT * FROM '+pos+' WHERE wallet=$1 FOR UPDATE',[o.wallet])).rows[0];
  const p=settleTime(account(row),now(),end);
  if(o.kind==='stake'||o.kind==='compound')p.principal+=BigInt(o.net);
@@ -89,8 +89,8 @@ async function prepare(id){return transaction(async(db,c)=>{
  return {id,authority:detail.authority,wire:detail.wire,expires:detail.expires};
  });}
 async function cycle(){if(busy||!ready)return;busy=true;try{
- const receipts=await chain.recent();const pending=(await pool.query("SELECT id FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
- for(const o of pending){const matches=receipts.filter(r=>!r.err&&String(r.memo||'').includes('RIFT-X:'+o.id));for(const r of matches){try{await finalize(o.id,r.signature,null);}catch{console.warn('Transfer needs manual review:',o.id);}}}
+ const receipts=await chain.recent();const pending=(await pool.query("SELECT id,details->>'submittedSignature' AS submitted_signature FROM "+orders+" WHERE (kind='stake' AND status='QUOTED') OR (kind<>'stake' AND status='PREPARED') ORDER BY created_at DESC LIMIT 250")).rows;
+ for(const o of pending){const matches=receipts.filter(r=>!r.err&&String(r.memo||'').includes('RIFT-X:'+o.id));const signatures=new Set(matches.map(r=>r.signature));if(o.submitted_signature)signatures.add(o.submitted_signature);for(const signature of signatures){try{const result=await finalize(o.id,signature,null);if(result.status==='FINALIZED')break;}catch{console.warn('Transfer needs manual review:',o.id);}}}
  await transaction(async db=>{await reconcile(db);});
  }catch{try{await transaction(db=>pause(db,'Automatic verification or reconciliation unavailable'));}catch{}console.warn('Custody worker unavailable');}finally{busy=false;}}
 export function custodyReady(){return custodyEnabled&&ready;}
