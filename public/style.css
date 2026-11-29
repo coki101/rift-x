@@ -342,7 +342,7 @@
 #boost .volume-step>span{display:grid;place-items:center;width:34px;height:34px;border:1px solid #956ac7;border-radius:9px;color:#d9b8ff;background:#2e1d47;font-weight:800;font-size:13px}
 #boost .volume-step h4{font-size:clamp(14px,1.05cqw,17px);margin:0 0 4px;color:#f6eeff}
 #boost .volume-step p{font-size:clamp(12px,.98cqw,15px);line-height:1.45;color:#d7cce6;margin:0}
-#boost .volume-step .btn,#boost .volume-step #verify-callouts{display:inline-flex;align-items:center;justify-content:center;min-height:36px;margin:9px 0 0;padding:7px 12px;border:1px solid #9873c7;border-radius:7px;background:linear-gradient(120deg,#4b286d,#231a37);color:#f5eaff;font:700 11px/1.2 inherit;font-family:inherit;font-size:11px;cursor:pointer}
+#boost .volume-step .btn,#boost .volume-step #verify-callouts{display:inline-flex;align-items:center;justify-content:center;min-height:36px;margin:9px 0 0;padding:7px 12px;border:1px solid #9873c7;border-radius:7px;background:linear-gradient(120deg,#4b286d,#231a37);color:#f5eaff;font-family:inherit;font-weight:700;font-size:11px;line-height:1.2;cursor:pointer}
 #boost .volume-step #verify-callouts{background:linear-gradient(120deg,#6a359e,#432367)}
 #boost #verification-result{font-size:12px;overflow-wrap:anywhere;line-height:1.45;color:#d7c3ec}
 #boost .volume-rule{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:10px 8px;border:1px solid #7e559f;border-radius:8px;background:#1a102a;font-size:clamp(11px,1.05cqw,16px);text-align:center}
