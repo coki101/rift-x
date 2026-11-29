@@ -1,5 +1,5 @@
 import {createRequire} from 'node:module';
-import {checkSolFeeReceipt} from './math.mjs';
+import {checkSolFeeReceipt,usdPricePico,encodeSignature} from './math.mjs';
 import {resolveWallets} from './wallet-config.mjs';
 const require=createRequire(import.meta.url);
 const {Connection,PublicKey,Transaction,TransactionInstruction,SystemProgram}=require('@solana/web3.js');
@@ -31,13 +31,17 @@ export async function connectCustody(mint,env=process.env){
  return {authority:sourceOwner,feePayer:wallet,memo:'RIFT-X:'+id,transfers:[{source,destination,sourceOwner,destinationOwner:kind==='stake'||kind==='compound'?owners.principal:wallet,amount:String(gross)}],solFee:{source:wallet,destination:owners.treasury,lamports:String(feeLamports)}};
  }
  async function build(plan){
- const latest=await connection.getLatestBlockhash('finalized');const tx=new Transaction({feePayer:key(plan.feePayer),recentBlockhash:latest.blockhash});
+ const {context,value:latest}=await connection.getLatestBlockhashAndContext('confirmed');const tx=new Transaction({feePayer:key(plan.feePayer),recentBlockhash:latest.blockhash});
  for(const t of plan.transfers){await account(t.sourceOwner);await account(t.destinationOwner);tx.add(createTransferCheckedInstruction(key(t.source),m,key(t.destination),key(plan.authority),BigInt(t.amount),info.decimals,[],program));}
  tx.add(SystemProgram.transfer({fromPubkey:key(plan.solFee.source),toPubkey:key(plan.solFee.destination),lamports:BigInt(plan.solFee.lamports)}));
  tx.add(new TransactionInstruction({programId:key(MEMO),keys:[{pubkey:key(plan.authority),isSigner:true,isWritable:false}],data:Buffer.from(plan.memo)}));
- const networkFee=(await connection.getFeeForMessage(tx.compileMessage(),'finalized')).value;
+ const treasuryInfo=await connection.getAccountInfo(key(owners.treasury),'finalized');
+ if(!PublicKey.isOnCurve(key(owners.treasury).toBytes())||treasuryInfo&&(treasuryInfo.executable||!treasuryInfo.owner.equals(SystemProgram.programId)||treasuryInfo.data.length!==0))throw Error('Treasury must be a native SOL wallet');
+ const treasuryRent=await connection.getMinimumBalanceForRentExemption(0,'finalized');
+ if(BigInt(treasuryInfo?.lamports||0)+BigInt(plan.solFee.lamports)<BigInt(treasuryRent))throw Error('Fund Treasury with enough SOL to receive small fees');
+ const networkFee=(await connection.getFeeForMessage(tx.compileMessage(),'confirmed')).value;
  if(networkFee===null||BigInt(await connection.getBalance(key(plan.feePayer),'finalized'))<BigInt(networkFee)+BigInt(plan.solFee.lamports))throw Error('Insufficient SOL for platform and network fees');
- return {networkFeeLamports:String(networkFee),wire:tx.serialize({requireAllSignatures:false,verifySignatures:false}).toString('base64'),blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight};
+ return {quoteSlot:context.slot,networkFeeLamports:String(networkFee),wire:tx.serialize({requireAllSignatures:false,verifySignatures:false}).toString('base64'),blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight};
  }
  async function receipt(signature,order){
  if(typeof signature!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature))throw Error('Invalid signature');
@@ -46,12 +50,12 @@ export async function connectCustody(mint,env=process.env){
  return checkSolFeeReceipt(tx,{...order,signature},cfg);
  }
  async function recent(){const rows=await Promise.all([accounts.principal,accounts.rewards].map(a=>connection.getSignaturesForAddress(key(a),{limit:50},'finalized')));return [...new Map(rows.flat().map(r=>[r.signature,r])).values()];}
- async function priceMicro(asset=mint){
+ async function pricePico(asset=mint){
  const response=await fetch('https://api.dexscreener.com/token-pairs/v1/solana/'+asset,{signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error('Price unavailable');const pairs=await response.json();const liquidity=Number(env.RIFT_MIN_MARKET_LIQUIDITY_USD||25000);
  if(!Number.isFinite(liquidity)||liquidity<25000)throw Error('Invalid liquidity threshold');
  const pair=(Array.isArray(pairs)?pairs:[]).filter(p=>p.baseToken?.address===asset&&Number(p.liquidity?.usd)>=liquidity&&Number(p.priceUsd)>0).sort((a,b)=>b.liquidity.usd-a.liquidity.usd)[0];
- if(!pair)throw Error('No sufficiently liquid market');const price=Math.floor(Number(pair.priceUsd)*1000000);if(!Number.isSafeInteger(price)||price<=0)throw Error('Price precision unavailable');return BigInt(price);
+ if(!pair)throw Error('No sufficiently liquid market');return usdPricePico(pair.priceUsd);
  }
  // Validate each required associated token account independently at startup.
  for(const [role,owner] of Object.entries(owners).filter(([role])=>role!=='treasury')){
@@ -63,7 +67,23 @@ export async function connectCustody(mint,env=process.env){
   const original=Transaction.from(Buffer.from(plan.wire,'base64')),signed=Transaction.from(Buffer.from(wire,'base64'));
   if(!signed.serializeMessage().equals(original.serializeMessage())||!signed.verifySignatures(false)||signed.signatures.length!==2||!signed.signatures.find(x=>x.publicKey.toBase58()===plan.feePayer)?.signature||signed.signatures.find(x=>x.publicKey.toBase58()===plan.authority)?.signature)throw Error('Invalid user signature or modified transaction');
   if(await connection.getBlockHeight('finalized')>plan.lastValidBlockHeight)throw Error('Quote expired');
-  return signed.serialize({requireAllSignatures:false,verifySignatures:true}).toString('base64');
+  return {wire:signed.serialize({requireAllSignatures:false,verifySignatures:true}).toString('base64'),signature:encodeSignature(signed.signatures.find(x=>x.publicKey.toBase58()===plan.feePayer).signature)};
  }
- return {...cfg,owners,accounts,balances,plan,build,receipt,recent,priceMicro,acceptUserSignature};
+ // A prepared payout can be cancelled only after finalized blockheight expiry and
+ // reliable recent-history checks for its exact fee-payer signature.
+ async function expiredPayout(plan){
+  if(!Number.isSafeInteger(plan.lastValidBlockHeight)||!Number.isSafeInteger(plan.quoteSlot)||!plan.userSignature)throw Error('Payout proof unavailable');
+  if(await connection.getBlockHeight('finalized')<=plan.lastValidBlockHeight)return 'LIVE';
+  const tx=Transaction.from(Buffer.from(plan.wire,'base64'));
+  if(!tx.verifySignatures(false)||encodeSignature(tx.signatures[0].signature)!==plan.userSignature)throw Error('Stored payout proof invalid');
+  const signature=plan.userSignature;
+  const [statuses,landed,firstBlock]=await Promise.all([connection.getSignatureStatuses([signature],{searchTransactionHistory:true}),connection.getParsedTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0}),connection.getFirstAvailableBlock()]);
+  if(landed)return landed.meta?.err?'FAILED':'LANDED';
+  const status=statuses.value[0];
+  if(status)return status.confirmationStatus==='finalized'&&status.err?'FAILED':'REVIEW';
+  // Do not infer absence from an old/pruned or uncertain RPC history.
+  if(Date.now()-plan.created>900000||!Number.isSafeInteger(firstBlock)||firstBlock>plan.quoteSlot)return 'REVIEW';
+  return 'EXPIRED';
+ }
+ return {...cfg,owners,accounts,balances,plan,build,receipt,recent,pricePico,acceptUserSignature,expiredPayout};
 }
