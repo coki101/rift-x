@@ -5,5 +5,5 @@
 export const WALLET_CONFIG = Object.freeze({
   principal: '8r7wUxCCRkRn1wrZbbGzA7fcErrzi7d7tFyRQpKhJ3mz', // Deposits and principal repayments
   rewards: '8WwoGTEEFJpZm2XzFWtgXU8fG7vzkYDabh1N2ZTGmhFZ',   // Prefunded reward reserve
-  treasury: 'AnUR2SHSUEoCsVthsXaLMzSG7zrPuysaTqzojfsscSwy'   // Protocol fees (1%)
+  treasury: 'AnUR2SHSUEoCsVthsXaLMzSG7zrPuysaTqzojfsscSwy'   // Protocol fees (1%, native SOL)
 });
