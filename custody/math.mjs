@@ -8,7 +8,7 @@ export function settleTime(p,now,end){const t=Math.min(now,end);if(!Number.isSaf
 
 export function maximumReward(principal,ms){if(principal<0n||!Number.isSafeInteger(ms))throw Error("Invalid reserve");const n=principal*30n*BigInt(Math.max(0,ms));return (n+3153600000000n-1n)/3153600000000n;}
 
-export function assertMinimum(n,priceMicro,decimals){if(n*priceMicro<20000000n*10n**BigInt(decimals))throw Error("Minimum deposit is 20 USD equivalent");}
+export function assertMinimum(n,priceMicro,decimals,usdScale=1000000n){if(n*priceMicro<20n*usdScale*10n**BigInt(decimals))throw Error("Minimum deposit is 20 USD equivalent");}
 
 export function requestChange(p,kind,n,now,end){const q=settleTime(p,now,end);if(kind==="unstake"){if(now<end||n>q.principal)throw Error("Capital locked or insufficient");q.principal-=n;}else if(kind==="claim"||kind==="compound"){if(n>q.claim||kind==="compound"&&now>=end)throw Error("Rewards unavailable");q.claim-=n;}else throw Error("Unknown request");return q;}
 
@@ -39,4 +39,24 @@ export function checkSolFeeReceipt(tx,order,cfg){
  // original fee payer check above; only the already-verified SOL instruction is removed.
  const tokenMessage={...msg,accountKeys:[...msg.accountKeys],instructions:msg.instructions.filter((_,i)=>i!==order.transfers.length)};
  return checkTransferReceipt({...tx,transaction:{...tx.transaction,message:tokenMessage}},{...order,feePayer:order.feePayer},cfg);
+}
+
+ // Decimal USD prices at 10^-12 precision. Never derive fees from floats.
+export function usdPricePico(value){
+ const m=/^(\d{1,30})(?:\.(\d{1,30}))?(?:[eE]([+-]?\d{1,2}))?$/.exec(String(value));
+ if(!m)throw Error('Invalid USD price');
+ const fraction=m[2]||'',exp=Number(m[3]||0);
+ if(Math.abs(exp)>30)throw Error('USD price exponent out of range');
+ const shift=12+exp-fraction.length,digits=BigInt(m[1]+fraction);
+ const n=shift>=0?digits*10n**BigInt(shift):digits/10n**BigInt(-shift);
+ if(n<=0n||n>10n**30n)throw Error('USD price precision unavailable');
+ return n;
+}
+export function encodeSignature(bytes){
+ if(!bytes||bytes.length!==64)throw Error('Invalid transaction signature');
+ const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+ let n=0n;for(const b of bytes)n=n*256n+BigInt(b);
+ let s='';while(n){s=alphabet[Number(n%58n)]+s;n/=58n;}
+ let zero=0;while(zero<bytes.length&&bytes[zero]===0)zero++;
+ return '1'.repeat(zero)+s;
 }
