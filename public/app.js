@@ -212,7 +212,7 @@ async function custodyTrade(kind){
     view.status('Fetching live quote','neutral');view.label('GETTING EXACT FEE');
     const result=await custodyOrder(wallet,id,kind,amount);
     if(!alive()||wallet!==state.wallet||state.preview)return;
-    if(result.id!==id||result.mint!==C.mint||!result.wire||result.feeCurrency!=='SOL'||decimalUnits(result.gross,result.decimals)!==n)throw Error('Invalid quote. Review vault history before retrying.');
+    if(result.id!==id||result.mint!==C.mint||!result.wire||result.feeCurrency!=='SOL'||decimalUnits(result.gross,result.decimals)!==n||!/^\d+$/.test(String(result.feeLamports))||!/^\d+$/.test(String(result.networkFeeLamports))||!isAddress(result.solFee?.destination)||!Number.isFinite(result.expires))throw Error('Invalid quote. Review vault history before retrying.');
     order=result;view.quote(order);button.disabled=false;return;
    }
    if(Date.now()>order.expires){view.status('Quote expired','blocked');view.label('QUOTE EXPIRED');view.message('Close this review and check Vault History before requesting again.','error');return;}
