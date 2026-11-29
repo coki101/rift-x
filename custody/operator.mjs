@@ -11,6 +11,7 @@ async function api(path,data){const r=await fetch(new URL('/api/custody/admin/'+
 const [cmd,id,signature]=process.argv.slice(2);
 if(cmd==='list')console.log(JSON.stringify(await api('orders'),null,2));
 else if(['pause','resume','reconcile'].includes(cmd))console.log(await api(cmd,{}));
+else if(cmd==='cancel-expired')console.log(await api('cancel-expired',{id}));
 else if(cmd==='finalize')console.log(await api('finalize',{id,signature}));
 else if(cmd==='prepare')console.log(await api('prepare',{id}));
 else if(cmd==='approve'){
@@ -34,6 +35,7 @@ else if(cmd==='approve'){
  if(Date.now()>order.expires||await conn.getBlockHeight('finalized')>order.lastValidBlockHeight)throw Error('Prepared transaction expired. Review manually; no automatic replacement.');
  console.log('Verify recipient and amounts independently against the requested order. This will transfer real tokens.');
  const rl=createInterface({input:process.stdin,output:process.stdout});const answer=await rl.question('Type the order ID to authorize: ');rl.close();if(answer!==id)throw Error('Cancelled');
+ if(Date.now()>order.expires||await conn.getBlockHeight('confirmed')>order.lastValidBlockHeight)throw Error('Quote expired during approval');
  tx.partialSign(local);
  if(!tx.verifySignatures())throw Error('Incomplete or invalid transaction signatures');
  // Persist the signed transaction before broadcasting; do not generate a second transaction.
@@ -41,4 +43,4 @@ else if(cmd==='approve'){
  const sig=await conn.sendRawTransaction(tx.serialize(),{skipPreflight:false,maxRetries:3});console.log('Submitted signature:',sig);
  console.log(await api('finalize',{id,signature:sig}));
  console.log('If awaiting finality, run finalize with the same signature. If the network response was lost, inspect the saved signed transaction and on-chain history; never create a replacement automatically.');
-}else throw Error('Commands: list | pause | resume | reconcile | prepare ID | approve ID | finalize ID SIGNATURE');
+}else throw Error('Commands: list | pause | resume | reconcile | prepare ID | approve ID | finalize ID SIGNATURE | cancel-expired ID');
