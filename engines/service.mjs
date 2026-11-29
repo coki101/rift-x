@@ -4,12 +4,14 @@ import {address,walletKey} from '../RIFT-X-callout-verifier/src/core.mjs';
 import {units,fmt,accrue,apply} from './math.mjs';
 import {startTracker} from './tracker.mjs';
 const end=Date.parse('2026-12-05T19:00:00Z'), price=25000n; // fixed test-only price, 0.025 USD
-export const enabled=process.env.RIFT_OFFCHAIN_TEST==='yes';
+export const monitorOnly=process.env.RIFT_MONITOR_ONLY==='yes';
+export const testMode=!monitorOnly&&process.env.RIFT_OFFCHAIN_TEST==='yes';
+export const enabled=monitorOnly||testMode;
 let pool, ready=false;
-const origin=process.env.WEB_ORIGIN||'http://localhost:3000';
+const origin=process.env.WEB_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:3000';
 const pending=new Map(),sessions=new Map();
 const challenges={
- issue(wallet){if(!address(wallet))throw Error('Invalid wallet');for(const [k,v] of pending)if(v.expires<=Date.now())pending.delete(k);if(pending.size>=1000)throw Error('Too many requests');const nonce=randomBytes(24).toString('hex'),expires=Date.now()+120000;const message=['RIFT X | Off-chain TEST account login','Origin: '+origin,'Wallet: '+wallet,'Nonce: '+nonce,'Expires: '+new Date(expires).toISOString(),'Authorizes a temporary session for fictitious staking operations only. No transaction, token approval or real funds.'].join('\n');pending.set(nonce,{wallet,message,expires});return {nonce,message};},
+ issue(wallet){if(!address(wallet))throw Error('Invalid wallet');for(const [k,v] of pending)if(v.expires<=Date.now())pending.delete(k);if(pending.size>=1000)throw Error('Too many requests');const nonce=randomBytes(24).toString('hex'),expires=Date.now()+120000;const message=[monitorOnly?'RIFT X | Callout monitoring login':'RIFT X | Off-chain TEST account login','Origin: '+origin,'Wallet: '+wallet,'Nonce: '+nonce,'Expires: '+new Date(expires).toISOString(),monitorOnly?'Authorizes read-only monitoring of public Solana receipts. No transaction, token approval or custody.':'Authorizes a temporary session for fictitious staking operations only. No transaction, token approval or real funds.'].join('\n');pending.set(nonce,{wallet,message,expires});return {nonce,message};},
  consume(d){const c=pending.get(d.nonce);if(!c||c.wallet!==d.wallet||c.expires<=Date.now())return false;pending.delete(d.nonce);try{const sig=Buffer.from(d.signature,'base64');return sig.length===64&&verify(null,Buffer.from(c.message),walletKey(d.wallet),sig);}catch{return false;}}
 };
 let windowStart=0, requests=0;
@@ -18,16 +20,18 @@ async function body(req){if(!String(req.headers['content-type']).startsWith('app
 export function offchainReady(){return enabled&&ready;}
 export async function initializeOffchain(mint){
  if(!enabled)return;
- if(!address(mint)||!process.env.DATABASE_URL)throw Error('Off-chain test mode requires mint and DATABASE_URL');
+ if(!address(mint)||!process.env.DATABASE_URL)throw Error('Off-chain service requires mint and DATABASE_URL');
  if(process.env.RIFT_REAL_FUNDS==='yes')throw Error('Real custody intentionally unavailable');
  const {Pool}=await import('pg');
- pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,statement_timeout:15000});
+ pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,statement_timeout:15000,...(monitorOnly?{options:'-c search_path=rift_monitor'}:{})});
  pool.on('error',()=>console.error('Off-chain database connection error'));
+ // Public monitoring is physically separated from fictional balances.
+ if(monitorOnly)await pool.query('CREATE SCHEMA IF NOT EXISTS rift_monitor');
  await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
- ready=true;startTracker(pool,mint,end);
+ startTracker(pool,mint,end);ready=true;
 }
 export function fromRow(row){return {balance:BigInt(row.balance),principal:BigInt(row.principal),claim:BigInt(row.claim),remainder:BigInt(row.remainder),last:Number(row.last_ms),multiplier:row.multiplier};}
-function view(row,p){return {mode:'TEST_ONLY',balance:fmt(p.balance),staked:fmt(p.principal),claim:fmt(p.claim),multiplier:p.multiplier,apr:30*p.multiplier,publishedEarnings:row.scan_status==='ATTRIBUTED'||BigInt(row.verified_micro)>0n?Number(row.verified_micro)/1000000:null,scanStatus:row.scan_status,scannedAt:row.scanned_at,price:0.025,unlockAt:new Date(end).toISOString()};}
+function view(row,p){if(monitorOnly){const verified=BigInt(row.verified_micro);const known=row.scan_status==='ATTRIBUTED'||verified>0n;return {mode:'MONITOR_ONLY',balance:null,staked:null,claim:null,multiplier:null,apr:null,eligibleMultiplier:known?p.multiplier:null,eligibleAPR:known?30*p.multiplier:null,publishedEarnings:known?Number(verified)/1000000:null,scanStatus:row.scan_status,scannedAt:row.scanned_at,unlockAt:new Date(end).toISOString()};}return {mode:'TEST_ONLY',balance:fmt(p.balance),staked:fmt(p.principal),claim:fmt(p.claim),multiplier:p.multiplier,apr:30*p.multiplier,publishedEarnings:row.scan_status==='ATTRIBUTED'||BigInt(row.verified_micro)>0n?Number(row.verified_micro)/1000000:null,scanStatus:row.scan_status,scannedAt:row.scanned_at,price:0.025,unlockAt:new Date(end).toISOString()};}
 async function state(wallet){const r=await pool.query('SELECT * FROM rift_test_positions WHERE wallet=$1',[wallet]);if(!r.rowCount)throw Error('Account not registered');return view(r.rows[0],accrue(fromRow(r.rows[0]),Date.now(),end));}
 async function mutate(wallet,data){
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.requestId||''))throw Error('Request ID required');
@@ -48,24 +52,24 @@ async function mutate(wallet,data){
 }
 function session(req){const token=String(req.headers.authorization||'').replace(/^Bearer /,'');const s=sessions.get(token);if(!s||s.expires<=Date.now()){sessions.delete(token);return null;}return s.wallet;}
 export async function handleOffchain(req,res){
- if(!offchainReady())return send(res,503,{error:'Off-chain test service disabled'});
+ if(!offchainReady())return send(res,503,{error:'Off-chain service unavailable'});
  if(req.headers.origin&&req.headers.origin!==origin)return send(res,403,{error:'Origin not allowed'});
  if(Date.now()-windowStart>60000){windowStart=Date.now();requests=0;}if(++requests>240)return send(res,429,{error:'Rate limit'});
  try{
  const route=new URL(req.url,'http://localhost').pathname;
- if(req.method==='GET'&&route==='/api/offchain/health')return send(res,200,{ok:true,mode:'TEST_ONLY',realFunds:false,trackerIntervalMs:300000});
+ if(req.method==='GET'&&route==='/api/offchain/health'){await pool.query('SELECT 1');return send(res,200,{ok:true,mode:monitorOnly?'MONITOR_ONLY':'TEST_ONLY',realFunds:false,trackerIntervalMs:300000});}
  if(req.method==='POST'&&route==='/api/offchain/challenge'){const d=await body(req);return send(res,200,challenges.issue(d.wallet));}
  if(req.method==='POST'&&route==='/api/offchain/login'){
  const d=await body(req);if(!challenges.consume(d))return send(res,401,{error:'Invalid wallet signature'});
  for(const [k,v] of sessions)if(v.expires<=Date.now())sessions.delete(k);
  if(sessions.size>=2000)return send(res,429,{error:'Session limit'});
- await pool.query('INSERT INTO rift_test_positions(wallet,balance,last_ms) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[d.wallet,'12500000000',Math.min(Date.now(),end)]);
+ await pool.query('INSERT INTO rift_test_positions(wallet,balance,last_ms) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[d.wallet,monitorOnly?'0':'12500000000',Math.min(Date.now(),end)]);
  const token=randomBytes(32).toString('hex');sessions.set(token,{wallet:d.wallet,expires:Date.now()+3600000});
  return send(res,200,{token,position:await state(d.wallet)});
  }
  const wallet=session(req);if(!wallet)return send(res,401,{error:'Sign in with Phantom'});
  if(req.method==='GET'&&route==='/api/offchain/position')return send(res,200,await state(wallet));
- if(req.method==='POST'&&route==='/api/offchain/operation')return send(res,200,await mutate(wallet,await body(req)));
+ if(req.method==='POST'&&route==='/api/offchain/operation'){if(monitorOnly)return send(res,403,{error:'Real staking and custody are not enabled'});return send(res,200,await mutate(wallet,await body(req)));}
  return send(res,404,{error:'Unknown endpoint'});
  }catch(e){console.warn('Off-chain request rejected:',e.code||e.name);return send(res,400,{error:'Operation rejected; check balance, amount, lock date and configuration'});}
 }
