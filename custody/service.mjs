@@ -102,15 +102,36 @@ async function cycle(){if(busy||!ready)return;busy=true;try{
  await transaction(async db=>{await reconcile(db);});
  }catch{try{await transaction(db=>pause(db,'Automatic verification or reconciliation unavailable'));}catch{}console.warn('Custody worker unavailable');}finally{busy=false;}}
 export function custodyReady(){return custodyEnabled&&ready;}
+let startupCode='NOT_INITIALIZED';
+const safeStartupCodes=new Set(['WALLET_CONFIG_INVALID','RPC_CONFIG_INVALID','RPC_UNAVAILABLE','RPC_WRONG_NETWORK','MINT_INVALID','RPC_MINT_LOOKUP_FAILED','MINT_NOT_FOUND','MINT_PROGRAM_UNSUPPORTED','MINT_READ_FAILED','MINT_EXTENSIONS_UNSUPPORTED','WALLET_OWNER_INVALID','PRINCIPAL_ATA_MISSING','REWARDS_ATA_MISSING','TREASURY_ATA_MISSING','PRINCIPAL_ATA_CHECK_FAILED','REWARDS_ATA_CHECK_FAILED','TREASURY_ATA_CHECK_FAILED','DB_REQUIRED','DB_CONNECTION_FAILED','DB_SCHEMA_FAILED','DB_WALLET_MISMATCH','MODE_CONFLICT','SOLANA_INIT_FAILED']);
+export function custodyDiagnostic(){return {code:!custodyEnabled?'DISABLED':ready?'READY':startupCode};}
 export async function initializeCustody(mint){
- if(!custodyEnabled)return;if(process.env.RIFT_OFFCHAIN_TEST==='yes'&&process.env.RIFT_MONITOR_ONLY!=='yes')throw Error('Test and custody modes cannot coexist');if(!process.env.DATABASE_URL)throw Error('Database required');
- const {connectCustody}=await import('./solana.mjs');chain=await connectCustody(mint);
- const {Pool}=await import('pg');pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,statement_timeout:20000});pool.on('error',()=>console.error('Custody database unavailable'));
- await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
- const fingerprint=createHash('sha256').update(JSON.stringify({mint,owners:chain.owners,decimals:chain.decimals,tokenProgram:chain.tokenProgram,end})).digest('hex');
- await pool.query('INSERT INTO '+ctl+'(id,fingerprint) VALUES(1,$1) ON CONFLICT DO NOTHING',[fingerprint]);
- const c=(await pool.query('SELECT fingerprint FROM '+ctl+' WHERE id=1')).rows[0];if(c.fingerprint!==fingerprint)throw Error('Custody configuration mismatch: use reviewed migration');
- ready=true;void cycle();setInterval(cycle,30000).unref();
+ if(!custodyEnabled)return;
+ try{
+  if(process.env.RIFT_OFFCHAIN_TEST==='yes'&&process.env.RIFT_MONITOR_ONLY!=='yes'){startupCode='MODE_CONFLICT';throw Error(startupCode);}
+  if(!process.env.DATABASE_URL?.trim()){startupCode='DB_REQUIRED';throw Error(startupCode);}
+  // Verify persistence before attempting Solana checks.
+  startupCode='DB_CONNECTION_FAILED';
+  const {Pool}=await import('pg');
+  pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,statement_timeout:20000});
+  pool.on('error',()=>console.error('[RIFT CUSTODY] DB_POOL_ERROR'));
+  await pool.query('SELECT 1');
+  startupCode='SOLANA_INIT_FAILED';
+  const {connectCustody}=await import('./solana.mjs');chain=await connectCustody(mint);
+  startupCode='DB_SCHEMA_FAILED';
+  await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));
+  const fingerprint=createHash('sha256').update(JSON.stringify({mint,owners:chain.owners,decimals:chain.decimals,tokenProgram:chain.tokenProgram,end})).digest('hex');
+  await pool.query('INSERT INTO '+ctl+'(id,fingerprint) VALUES(1,$1) ON CONFLICT DO NOTHING',[fingerprint]);
+  const c=(await pool.query('SELECT fingerprint FROM '+ctl+' WHERE id=1')).rows[0];
+  if(c.fingerprint!==fingerprint){startupCode='DB_WALLET_MISMATCH';throw Error(startupCode);}
+  ready=true;startupCode='READY';void cycle();setInterval(cycle,30000).unref();
+ }catch(e){
+  if(safeStartupCodes.has(e?.code))startupCode=e.code;
+  ready=false;
+  if(pool){await pool.end().catch(()=>{});pool=undefined;}
+  console.error('[RIFT CUSTODY]',startupCode);
+  throw Object.assign(Error(startupCode),{code:startupCode});
+ }
 }
 function issue(wallet){if(!address(wallet))throw Error('Invalid wallet');for(const [k,v] of challenges)if(v.expires<now())challenges.delete(k);if(challenges.size>=1000)throw Error('Challenge limit');const nonce=randomBytes(24).toString('hex'),expires=now()+120000;const message=['RIFT X | Custody account login','Origin: '+origin,'Wallet: '+wallet,'Nonce: '+nonce,'Expires: '+new Date(expires).toISOString(),'Centralized custody. This message opens a session only and authorizes no token transfer.'].join('\n');challenges.set(nonce,{wallet,expires,message});return {nonce,message};}
 let count=0,windowStart=0;
