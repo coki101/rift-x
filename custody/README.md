@@ -7,7 +7,7 @@ Open `custody/wallets.config.mjs` and fill the three public addresses in `WALLET
 
 Set the remaining settings in Render environment (never public config.js):
 - DATABASE_URL: persistent PostgreSQL, separate from test data (schema rift_custody).
-- RIFT_MINT: actual project mint.
+- Project mint: set `mint` in `public/config.js` only after the actual RIFTX token is created. The website ignores legacy RIFT_MINT environment overrides. An empty mint keeps custody and callouts in PRE_LAUNCH mode; no deposits are accepted. The local operator CLI still requires RIFT_MINT for independent transaction verification.
 - SOLANA_RPC_URL: reliable mainnet RPC.
 - WEB_ORIGIN: exact HTTPS origin (Render external URL fallback).
 - RIFT_PRINCIPAL_WALLET, RIFT_REWARDS_WALLET, RIFT_TREASURY_WALLET: optional alternative to the backend configuration file; three distinct public wallet addresses. Existing associated SPL token accounts are required; create and fund them outside this application. The principal wallet must hold only user backing, not reward reserves. The rewards wallet must be pre-funded; fee wallets must have SOL as needed for network fees.
