@@ -1,3 +1,4 @@
+import {listVolumeReviews,adminVolumeReview} from '../engines/service.mjs';
 import {createRequire} from 'node:module';
 import {resolveWallets} from './wallet-config.mjs';
 import {CONFIG} from '../runtime-config.mjs';
@@ -73,6 +74,8 @@ export async function handleVaultSetup(req,res){
   if(req.method==='POST'&&path==='login'){return send(res,200,{token:auth.login(await body(req))});}
   const token=String(req.headers.authorization||'').replace(/^Bearer /,''),wallet=auth.session(token);
   if(!wallet)return send(res,401,{error:'ADMIN_SESSION_REQUIRED'});
+  if(req.method==='GET'&&path==='volume-reviews')return send(res,200,{reviews:await listVolumeReviews()});
+  if(req.method==='POST'&&path==='volume-review')return send(res,200,await adminVolumeReview(wallet,await body(req)));
   if(req.method==='GET'&&path==='status')return send(res,200,(await inspect()).publicStatus);
   if(req.method==='POST'&&path==='prepare')return send(res,200,await prepare(wallet));
   if(req.method==='POST'&&path==='initialize')return send(res,200,await initialize());
