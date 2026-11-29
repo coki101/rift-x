@@ -241,9 +241,7 @@ function renderVolumeExample(){
  const format=n=>n.toLocaleString('en-US');
  $('#volume-example-level').textContent=v?'×'+format(v.level):'—';
  $('#volume-example-apr').textContent=v?format(v.apr)+'%':'—';
- $('#volume-example-next').textContent=v?'()=>preview(!state.preview);$('#exit-preview').onclick=()=>preview(false);preview(state.preview);setInterval(()=>{refreshMarket();refreshBalance();refreshPosition()},C.refreshMs);
-const nav=$('#navigation');$('.mobile-menu').onclick=()=>{const opened=nav.classList.toggle('open');$('.mobile-menu').setAttribute('aria-expanded',String(opened));};$$('#navigation a').forEach(a=>a.onclick=()=>{nav.classList.remove('open');$('.mobile-menu').setAttribute('aria-expanded','false');});const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){$$('#navigation a').forEach(a=>a.classList.toggle('active',a.hash==='#'+entry.target.id));}},{rootMargin:'-20% 0px -65% 0px'});$$('main section').forEach(s=>observer.observe(s));
-+format(v.nextUSD):'—';
+ $('#volume-example-next').textContent=v?'$'+format(v.nextUSD):'—';
 }
 $('#volume-example').addEventListener('input',renderVolumeExample);renderVolumeExample();
 $('#preview-toggle').onclick=()=>preview(!state.preview);$('#exit-preview').onclick=()=>preview(false);preview(state.preview);setInterval(()=>{refreshMarket();refreshBalance();refreshPosition()},C.refreshMs);
