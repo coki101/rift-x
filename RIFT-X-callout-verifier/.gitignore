@@ -1,0 +1,4 @@
+.env
+settlements/
+*.pem
+node_modules/

@@ -1,0 +1,68 @@
+
+> rift-x-callout-verifier@0.1.0 test
+> node --test tests/*.test.mjs
+
+TAP version 13
+# Subtest: exact 32-byte addresses
+ok 1 - exact 32-byte addresses
+  ---
+  duration_ms: 0.950063
+  type: 'test'
+  ...
+# Subtest: APR boundaries and cap
+ok 2 - APR boundaries and cap
+  ---
+  duration_ms: 0.227753
+  type: 'test'
+  ...
+# Subtest: wallet message signature and replay protection
+ok 3 - wallet message signature and replay protection
+  ---
+  duration_ms: 1.713584
+  type: 'test'
+  ...
+# Subtest: expired challenge and wrong key rejected
+ok 4 - expired challenge and wrong key rejected
+  ---
+  duration_ms: 0.72264
+  type: 'test'
+  ...
+# Subtest: official API presence check: no earnings inferred
+ok 5 - official API presence check: no earnings inferred
+  ---
+  duration_ms: 1.710279
+  type: 'test'
+  ...
+# Subtest: signed attribution, duplicates, other mint and stale statements
+ok 6 - signed attribution, duplicates, other mint and stale statements
+  ---
+  duration_ms: 2.227069
+  type: 'test'
+  ...
+# Subtest: receipt requires exact USDC and allowlisted source
+ok 7 - receipt requires exact USDC and allowlisted source
+  ---
+  duration_ms: 0.384019
+  type: 'test'
+  ...
+# Subtest: failed or out-of-window transactions rejected
+ok 8 - failed or out-of-window transactions rejected
+  ---
+  duration_ms: 0.120362
+  type: 'test'
+  ...
+# Subtest: end-to-end signed fixture, 30 USDC yields 90% eligible APR
+ok 9 - end-to-end signed fixture, 30 USDC yields 90% eligible APR
+  ---
+  duration_ms: 9.97854
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 72.602664

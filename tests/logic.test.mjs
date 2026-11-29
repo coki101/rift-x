@@ -1,0 +1,5 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {multiplier,countdown,quote,isAddress} from '../public/logic.mjs';
+test('Boost thresholds and cap',()=>{for(const [e,m] of [[0,1],[10,1],[19.99,1],[20,2],[30,3],[40,4],[100,10]])assert.equal(multiplier(e),m);assert.equal(multiplier(100,10,5),5);});
+test('Countdown clamps to zero',()=>{assert.equal(countdown('2026-12-05T19:00:00Z',Date.parse('2026-12-04T18:59:59Z')).days,1);assert.equal(countdown('2026-12-05T19:00:00Z',Date.parse('2026-12-06T00:00:00Z')).ended,true);});
+test('Minimum and transparent fee',()=>{const q=quote(100000,.0002,30);assert.equal(q.valid,true);assert.equal(q.fee,1000);assert.equal(q.net,99000);assert.equal(q.annual,29700);assert.equal(quote(99999,.0002,30).valid,false);assert.equal(quote(1,0,30),null);assert.equal(quote(-1,1,30),null);});
+test('Solana address input filter',()=>{assert.ok(isAddress('So11111111111111111111111111111111111111112'));assert.equal(isAddress('bad/../../'),false);});

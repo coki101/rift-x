@@ -1,0 +1,27 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {address,boost,createChallenges,validateStatement,checkReceipt,inspectCallout,USDC,settle} from '../src/core.mjs';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58(buf){let n=BigInt('0x'+buf.toString('hex')),s='';while(n){s=B58[Number(n%58n)]+s;n/=58n;}let z=0;while(z<buf.length&&buf[z]===0)z++;return '1'.repeat(z)+s;}
+const walletPair=generateKeyPairSync('ed25519'),wallet=b58(walletPair.publicKey.export({format:'der',type:'spki'}).subarray(-32));
+const mint=b58(Buffer.alloc(32,3)),source=b58(Buffer.alloc(32,4)),dest=b58(Buffer.alloc(32,5)),other=b58(Buffer.alloc(32,6)),txSig=b58(Buffer.alloc(64,7));
+const at=Date.parse('2026-11-30T00:00:00Z'),c={mint,cap:10,start:at-10000,end:at+10000,sources:[source],settlementApproved:true};
+const keys=generateKeyPairSync('ed25519');
+const item={tx:txSig,amountMicro:'30000000',calloutId:'fixture',observedAt:at,exclusive:true};
+const statement={version:1,network:'solana-mainnet-beta',kind:'finalized-callout-rewards',wallet,mint,campaignStart:c.start,campaignEnd:c.end,issuedAt:at,items:[item]};
+function envelope(p){const payload=JSON.stringify(p);return {payload,signature:sign(null,Buffer.from(payload),keys.privateKey).toString('base64')};}
+const bal=(accountIndex,owner,amount)=>({accountIndex,owner,mint:USDC,uiTokenAmount:{amount:String(amount),decimals:6}});
+const tx={blockTime:at/1000,transaction:{signatures:[txSig],message:{accountKeys:[source,dest],instructions:[{programId:'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',parsed:{type:'transfer',info:{source,destination:dest,amount:'30000000'}}}]}},meta:{err:null,preTokenBalances:[bal(0,other,50000000),bal(1,wallet,0)],postTokenBalances:[bal(0,other,20000000),bal(1,wallet,30000000)],innerInstructions:[]}};
+test('exact 32-byte addresses',()=>{assert(address(wallet));assert(!address('1'));assert(!address('a'.repeat(45)));});
+test('APR boundaries and cap',()=>{for(const [v,m] of [[0,1],[1999,1],[2000,2],[2999,2],[3000,3],[4000,4],[100000,10]])assert.equal(boost(BigInt(v),10).multiplier,m);assert.equal(boost(3000n,10).apr,90);});
+test('wallet message signature and replay protection',()=>{const a=createChallenges('https://example.test',()=>at),v=a.issue(wallet),signed=sign(null,Buffer.from(v.message),walletPair.privateKey).toString('base64');assert(a.consume({wallet,nonce:v.nonce,signature:signed}));assert(!a.consume({wallet,nonce:v.nonce,signature:signed}));});
+test('expired challenge and wrong key rejected',()=>{let t=at;const a=createChallenges('https://example.test',()=>t),v=a.issue(wallet),sig=sign(null,Buffer.from(v.message),keys.privateKey).toString('base64');assert(!a.consume({wallet,nonce:v.nonce,signature:sig}));const n=a.issue(wallet);t+=120001;assert(!a.consume({wallet,nonce:n.nonce,signature:sign(null,Buffer.from(n.message),walletPair.privateKey).toString('base64')}));});
+test('official API presence check: no earnings inferred',async()=>{const r=await inspectCallout(c,wallet,async path=>path.startsWith('/users/')?{address:wallet,userId:'u'}:{callout:{userId:'u',coinMint:mint,calloutId:'1',createdAt:at}});assert.deepEqual(r,{status:'CALLOUT_FOUND',inCampaign:true});await assert.rejects(inspectCallout(c,wallet,async path=>path.startsWith('/users/')?{address:wallet,userId:'u'}:{callout:{userId:'u',coinMint:other,calloutId:'1',createdAt:at}}));});
+test('signed attribution, duplicates, other mint and stale statements',()=>{assert.equal(validateStatement(envelope(statement),wallet,c,keys.publicKey,at).wallet,wallet);for(const p of [{...statement,mint:other},{...statement,wallet:other},{...statement,items:[item,item]},{...statement,items:[{...item,exclusive:false}]}])assert.throws(()=>validateStatement(envelope(p),wallet,c,keys.publicKey,at));assert.throws(()=>validateStatement(envelope(statement),wallet,c,keys.publicKey,at+300001));assert.throws(()=>validateStatement({...envelope(statement),payload:JSON.stringify({...statement,items:[]})},wallet,c,keys.publicKey,at));});
+test('receipt requires exact USDC and allowlisted source',()=>{assert.equal(checkReceipt(tx,item,wallet,c),30000000n);assert.throws(()=>checkReceipt(tx,{...item,amountMicro:'1'},wallet,c));assert.throws(()=>checkReceipt(tx,item,other,c));assert.throws(()=>checkReceipt(tx,item,wallet,{...c,sources:[other]}));});
+test('failed or out-of-window transactions rejected',()=>{assert.throws(()=>checkReceipt({...tx,meta:{...tx.meta,err:'failed'}},item,wallet,c));assert.throws(()=>checkReceipt({...tx,blockTime:at/1000-99},item,wallet,c));});
+test('end-to-end signed fixture, 30 USDC yields 90% eligible APR',async()=>{const dir=await mkdtemp(join(tmpdir(),'rift-test-'));try{const keyFile=join(dir,'pub.pem');await writeFile(keyFile,keys.publicKey.export({format:'pem',type:'spki'}));await writeFile(join(dir,wallet+'.json'),JSON.stringify(envelope(statement)));const r=await settle({...c,dir,keyFile},wallet,{transaction:async()=>tx,now:at});assert.equal(r.verifiedCents,'3000');assert.equal(r.apr,90);assert.equal(r.verifiedUSDC,'30.000000');await assert.rejects(settle({...c,dir,keyFile,settlementApproved:false},wallet,{transaction:async()=>tx,now:at}));}finally{await rm(dir,{recursive:true,force:true});}});

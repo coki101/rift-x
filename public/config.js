@@ -1,0 +1,11 @@
+// Public configuration. Never place private keys or API secrets here.
+export const CONFIG = Object.freeze({
+  name: 'RIFT X', symbol: 'RIFTX', mint: 'CRppwnv8jq9mF271QrGb6Zng4NCMZ2Muw5hTydBWpump',
+  links: { pumpfun: '', x: '', telegram: '' },
+  unlockAt: '2026-12-05T19:00:00Z',
+  minimumUSDT: 20, baseAPR: 30, boostStepUSD: 10, feeBps: 100,
+  // Set only after validating funding and deploying an audited staking program.
+  maxMultiplier: null,
+  stakingProgram: '', stakingAdmin: '',
+  refreshMs: 30000
+});

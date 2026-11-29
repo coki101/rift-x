@@ -1,0 +1,53 @@
+TAP version 13
+# Subtest: thresholds and hard multiplier cap
+ok 1 - thresholds and hard multiplier cap
+  ---
+  duration_ms: 0.951174
+  type: 'test'
+  ...
+# Subtest: 20 USDT gross, base units and fee
+ok 2 - 20 USDT gross, base units and fee
+  ---
+  duration_ms: 0.256928
+  type: 'test'
+  ...
+# Subtest: 30% annualized and no earnings beyond end
+ok 3 - 30% annualized and no earnings beyond end
+  ---
+  duration_ms: 0.254715
+  type: 'test'
+  ...
+# Subtest: boost is prospective and repeated settles preserve fractions
+ok 4 - boost is prospective and repeated settles preserve fractions
+  ---
+  duration_ms: 2.079907
+  type: 'test'
+  ...
+# Subtest: reserve worst-case under multiple deposits, boosts and claims
+ok 5 - reserve worst-case under multiple deposits, boosts and claims
+  ---
+  duration_ms: 10.718165
+  type: 'test'
+  ...
+# Subtest: reserve covers rounding even for tiny positions
+ok 6 - reserve covers rounding even for tiny positions
+  ---
+  duration_ms: 0.194904
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 112.870813
+client/index.ts: syntax OK
+scripts/admin.ts: syntax OK
+tests/onchain.ts: syntax OK
+Rust/Cargo/SBF build: NOT RUN (toolchain absent).
+Anchor local validator tests: NOT RUN (toolchain absent).
+Full TypeScript type check: NOT RUN (dependencies absent).
+Deployment/audit: NOT PERFORMED.
