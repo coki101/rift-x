@@ -4,7 +4,7 @@ const tell=s=>{$('message').textContent=s;};
 const provider=()=>window.phantom?.solana||(window.solana?.isPhantom?window.solana:null);
 const names={principal:'Principal Wallet',rewards:'Rewards Wallet',treasury:'Treasury Wallet'};
 const sol=n=>(Number(n)/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'');
-const labels={AWAITING_MINT:'Awaiting official mint',MISSING:'ATA missing',READY:'ATA ready',INCOMPATIBLE:'Incompatible account'};
+const labels={AWAITING_MINT:'Awaiting official mint',MISSING:'ATA missing',READY:'ATA ready',INCOMPATIBLE:'Incompatible account',SOL_READY:'Native SOL wallet'};
 function clear(){token=null;wallet=null;quote=null;view=null;submitted=false;$('console').hidden=true;$('login').hidden=false;$('review').hidden=true;}
 async function api(path,data){
  const headers={};if(token)headers.Authorization='Bearer '+token;if(data!==undefined)headers['Content-Type']='application/json';
@@ -13,9 +13,9 @@ async function api(path,data){
 }
 function draw(v){
  view=v;$('mint').textContent=v.mint||'Awaiting launch';$('engine').textContent=v.custodyReady?'READY':v.mint?v.diagnostic:'PRE-LAUNCH';$('funds').textContent=v.realFundsFlag?'ENABLED — SETUP BLOCKED':'DISABLED';
- const cards=v.rows.map(row=>{const el=document.createElement('article');el.className='wallet';const h=document.createElement('h2');h.textContent=names[row.role];const label=document.createElement('span');label.className='status '+(row.status==='READY'?'ready':row.status==='INCOMPATIBLE'?'bad':'');label.textContent=labels[row.status]||row.status;const p=document.createElement('p');p.textContent='Wallet: '+row.owner;const a=document.createElement('p');a.textContent='ATA: '+(row.ata||'Not derived yet');el.append(h,label,p,a);if(row.rawBalance!==undefined){const b=document.createElement('p');const raw=BigInt(row.rawBalance),scale=10n**BigInt(v.decimals);b.textContent='Balance: '+String(raw/scale)+(v.decimals?'.'+String(raw%scale).padStart(v.decimals,'0'):'')+' RIFTX';el.append(b);}return el;});
+ const cards=v.rows.map(row=>{const el=document.createElement('article');el.className='wallet';const h=document.createElement('h2');h.textContent=names[row.role];const label=document.createElement('span');label.className='status '+(['READY','SOL_READY'].includes(row.status)?'ready':row.status==='INCOMPATIBLE'?'bad':'');label.textContent=labels[row.status]||row.status;const p=document.createElement('p');p.textContent='Wallet: '+row.owner;const a=document.createElement('p');a.textContent=row.role==='treasury'?'Native SOL fees · No RIFTX ATA required':'ATA: '+(row.ata||'Not derived yet');el.append(h,label,p,a);if(row.solLamports!==undefined){const b=document.createElement('p');b.textContent='SOL balance: '+sol(row.solLamports)+' SOL';el.append(b);}if(row.rawBalance!==undefined){const b=document.createElement('p');const raw=BigInt(row.rawBalance),scale=10n**BigInt(v.decimals);b.textContent='Balance: '+String(raw/scale)+(v.decimals?'.'+String(raw%scale).padStart(v.decimals,'0'):'')+' RIFTX';el.append(b);}return el;});
  $('wallets').replaceChildren(...cards);
- $('description').textContent=!v.mint?'The official RIFTX mint is not configured. Add it in public/config.js after launch.':v.allReady?'All three token accounts exist. No creation transaction is needed.':v.rows.some(r=>r.status==='INCOMPATIBLE')?'An existing account is incompatible. Setup is blocked.':'Create only the missing associated token accounts with one Phantom transaction.';
+ $('description').textContent=!v.mint?'The official RIFTX mint is not configured. Add it in public/config.js after launch.':v.allReady?'Both RIFTX token accounts and the native SOL Treasury are ready. No creation transaction is needed.':v.rows.some(r=>r.status==='INCOMPATIBLE')?'An existing account is incompatible. Setup is blocked.':'Create only the missing associated token accounts with one Phantom transaction.';
  $('prepare').disabled=!v.mint||v.realFundsFlag||v.allReady||v.rows.some(r=>r.status==='INCOMPATIBLE')||submitted;
  $('initialize').disabled=!v.allReady||v.realFundsFlag||!v.custodyEnabled||v.custodyReady;
 }
